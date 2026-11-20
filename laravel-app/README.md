@@ -1,0 +1,75 @@
+# Tricom Daily Sales Report
+
+Production reporting app built with Laravel 13 and Livewire. The interface is Blade-rendered; it does not use React.
+
+## Local setup
+
+Requirements: PHP 8.3+, Composer, Node.js 22+, and npm.
+
+```powershell
+composer install
+npm install
+php artisan key:generate
+php artisan migrate --force
+npm run build
+php artisan serve --host=127.0.0.1 --port=3000
+```
+
+Open `http://127.0.0.1:3000/login`. The first director can be created or reset from a local terminal with:
+
+```powershell
+php artisan dsr:setup-director
+```
+
+The password is requested interactively and is not written into the command history. Passwords must contain at least 4 digits. Public registration is disabled. Branch reports are collected from email; the dashboard is for directors.
+
+## Existing data
+
+The current system data was imported from `../data/reports.sqlite` into `database/database.sqlite`. The import reads the existing file read-only and carries reports and revisions across. Imported identities are retained, but their passwords are replaced with random values because the earlier app used a different password hash. Sign in with the director account that was reset during migration.
+
+## Production deployment
+
+- Serve the `public/` directory through a PHP web server over HTTPS. Set `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL`, a strong `APP_KEY`, and writable `storage/` and `bootstrap/cache/` directories.
+- Keep SQLite on persistent local storage with backups, or set `DB_CONNECTION` to a supported production database and run migrations during release.
+- Configure the company SMTP host, port, scheme (`smtp` for STARTTLS or `smtps` for implicit TLS), username, password, `MAIL_FROM_ADDRESS`, and `MAIL_FROM_NAME` in the deployment environment. Set the director email addresses on active director accounts. SMTP secrets belong in the server secret store or environment, not in source control.
+- Configure the reporting mailbox IMAP host, port, encryption, username, and password as `IMAP_*` environment variables. `REPORTING_MAILBOX` defaults to `auto@tricom.co.ke`. Keep secrets in the server environment, not source control.
+- Set up Laravel's scheduler to run every minute (`php artisan schedule:run`). It checks the reporting inbox every minute and creates nightly SQLite backups, retaining the latest 30 days under `storage/app/private/backups/`.
+- The director dashboard shows the previous day's sales report because today's sales are not complete. Each report is due by 11:59 p.m. East Africa Time on its report date; on Sundays only VIL is expected. At 12:05 a.m. EAT, the scheduler emails one reminder for each branch that missed the previous day's report to its active expected reporters (or its active business unit leader if no reporters are designated). Configure working SMTP settings and map staff email addresses in the director reporting console.
+- Review `storage/logs/laravel.log` and configure centralized logs, HTTPS, firewall rules, and persistent storage for the hosting environment.
+
+## Automated reporting
+
+The director console at `/admin/reporting` manages sender email-to-staff/branch mappings, daily submission expectations, original-file review, and the retry/resolve queue. Directors can manually upload a historical report while IMAP access is being prepared. Originals are stored under Laravel's private local disk (`storage/app/private`), with SHA-256 hashes and message metadata retained for audit.
+
+The same console can import a previously generated DSR v2 workbook (`Sales`, `GP`, and `Analysis` sheets) as the starting workbook for future builds. New report data replaces matching dates and missing values remain `NIL`/`NONE` according to the workbook rules. Source branch reports should still be uploaded through the separate manual report import.
+
+The inbox worker runs from `reports:process-inbox`; the scheduler checks unread messages in the dedicated reporting mailbox every minute, regardless of subject. It identifies report type and branch from attachment contents where possible, stores supported attachments, and flags reports whose branch cannot be identified for review. Register the Laravel scheduler with the hosting cron once per minute:
+
+```cron
+* * * * * cd /path/to/laravel-app && php artisan schedule:run >> /dev/null 2>&1
+```
+
+The authenticated director dashboard rebuilds the latest Excel workbook when opened, and `reports:build-workbook` refreshes it every minute when Laravel's scheduler is running. It uses the attached `resources/templates/dsr-v2-template.xlsx` layout: `Sales`, `GP`, and `Analysis`. Existing workbook figures are retained as a baseline; emailed daily sales reports replace matching branch and date entries, while Sage profit is added to `GP` when a one-day Sage Sales Analysis report identifies a branch by project code. Month-to-date device counts update `Analysis`.
+
+## MySQL production database
+
+Local development currently uses the existing SQLite data. For a fresh MySQL production database, create an empty `utf8mb4` database and configure the server environment (never commit production credentials):
+
+```dotenv
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=tricom_reports
+DB_USERNAME=tricom_app
+DB_PASSWORD=use-the-host-secret-store
+```
+
+Then run `php artisan migrate --force` during deployment. The migrations create the full reporting schema and seed the current branch/report-type catalogue. If migrating the existing SQLite data to MySQL, use a controlled database migration/import and verify counts before switching traffic; do not point production at the local SQLite file. MySQL backups must be configured through the hosting provider (the included nightly file backup is SQLite-only).
+
+## Remaining deployment inputs
+
+IMAP host and username are configured locally, but the supplied password failed mailbox authentication. Set a valid `IMAP_PASSWORD` in the local ignored `.env` or deployment secret store, then verify the mailbox connection. SMTP settings also need to be configured in the deployment secret store. Register each report sender on the director console and send a controlled test email before enabling the production cron.
+
+Deploy behind HTTPS with `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL`, a private `APP_KEY`, and writable `storage/` and `bootstrap/cache/`. Install PHP 8.3+, PDO MySQL, `mbstring`, `fileinfo`, `openssl`, `xml`, and `zip`; use a VPS if the cPanel account cannot provide the required PHP extensions, persistent private storage, or scheduled cron jobs. Keep `storage/app/private` out of the web root and configure provider-managed MySQL backups and log retention.
+
+Branches do not have a dashboard or direct report entry; their attachments are collected from the reporting mailbox. Director exports, source attachment downloads, and exception management are protected by authentication and director role checks.

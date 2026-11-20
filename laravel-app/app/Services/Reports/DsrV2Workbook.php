@@ -1,0 +1,419 @@
+<?php
+
+namespace App\Services\Reports;
+
+use App\Models\DailySalesReport;
+use App\Models\SageSalesReport;
+use App\Models\Branch;
+use App\Models\Report;
+use Carbon\CarbonPeriod;
+use DateTimeImmutable;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Style\Alignment;
+use PhpOffice\PhpSpreadsheet\Style\Conditional;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use RuntimeException;
+
+class DsrV2Workbook
+{
+    private const BRANCH_COLUMNS = [
+        'BOU' => 'B', 'VIL' => 'C', 'CHE' => 'D', 'CHS' => 'E', 'JEE' => 'F',
+        'IKI' => 'G', 'KWA' => 'H', 'MOM' => 'I', 'NAK' => 'J', 'eCOM' => 'K',
+    ];
+
+    private const GP_COLUMNS = [
+        'BOU' => 'C', 'VIL' => 'E', 'CHE' => 'G', 'CHS' => 'I', 'JEE' => 'K',
+        'IKI' => 'M', 'KWA' => 'O', 'MOM' => 'Q', 'NAK' => 'S', 'eCOM' => 'U',
+    ];
+
+    public function generate(): Spreadsheet
+    {
+        $uploadedBaseline = 'reports/source-baseline.xlsx';
+        $template = Storage::disk('local')->exists($uploadedBaseline)
+            ? Storage::disk('local')->path($uploadedBaseline)
+            : resource_path('templates/dsr-v2-template.xlsx');
+        if (!is_file($template)) {
+            throw new RuntimeException('The DSR v2 Excel template is missing.');
+        }
+
+        $workbook = IOFactory::load($template);
+        $sales = $workbook->getSheetByName('Sales');
+        $gp = $workbook->getSheetByName('GP');
+        $analysis = $workbook->getSheetByName('Analysis');
+        if (!$sales || !$gp || !$analysis) {
+            throw new RuntimeException('The DSR v2 template must contain Sales, GP and Analysis sheets.');
+        }
+
+        $today = now(config('dsr.timezone'))->startOfDay();
+        $monthStart = $today->copy()->startOfMonth();
+        $monthEnd = $today->copy()->endOfMonth();
+        $reportDate = $today->copy()->subDay()->toDateString();
+        $activeBranches = Branch::query()->where('active', true)->get()->keyBy('code');
+        $dailyReports = $this->latestReports();
+        $sageReports = SageSalesReport::query()
+            ->whereDate('date_from', '>=', $monthStart->toDateString())
+            ->whereDate('date_to', '<=', $monthEnd->toDateString())
+            ->with('items')->orderBy('created_at')->get();
+        $monthReports = $dailyReports->filter(fn (DailySalesReport $report) =>
+            $report->report_date->between($monthStart->toDateString(), $monthEnd->toDateString())
+        );
+        $salesBaseline = $this->salesBaseline($sales, $monthStart, $monthEnd);
+        foreach (self::BRANCH_COLUMNS as $code => $column) {
+            unset($salesBaseline[$reportDate.'|'.$code]);
+        }
+        $salesByDateBranch = $this->mergeSalesData(
+            $salesBaseline,
+            $monthReports,
+            $monthStart,
+            $monthEnd,
+        );
+        $salesByDateBranch = $this->mergeSageDeviceSales($salesByDateBranch, $dailyReports, $sageReports, $activeBranches, $monthStart, $monthEnd);
+        foreach (self::BRANCH_COLUMNS as $code => $column) {
+            $key = $reportDate.'|'.$code;
+            if (!isset($salesByDateBranch[$key])) {
+                $salesByDateBranch[$key] = $today->copy()->subDay()->isSunday() && $code !== 'VIL' ? ['SUNDAY'] : ['NONE'];
+            }
+        }
+        $gpBaseline = $this->grossProfitBaseline($gp, $monthStart, $monthEnd);
+        $analysisBaseline = $this->analysisBaseline($analysis);
+
+        $this->clearRange($sales, 'A4:M'.$sales->getHighestRow());
+        $this->clearRange($gp, 'A4:X34');
+        $this->clearRange($analysis, 'A5:L'.$analysis->getHighestRow());
+
+        $this->writeSalesSheet($sales, $salesByDateBranch, $monthStart, $monthEnd);
+        $this->writeGrossProfitSheet($gp, $activeBranches, $monthStart, $monthEnd, $today, $gpBaseline);
+        $this->writeAnalysisSheet($analysis, $dailyReports, $sageReports, $activeBranches, $analysisBaseline, $monthStart);
+
+        $workbook->getProperties()->setTitle('Daily Sales Report v2');
+        $workbook->getProperties()->setSubject('Automatically consolidated branch sales and Sage gross profit');
+        $workbook->getProperties()->setCreator(config('dsr.company'));
+
+        return $workbook;
+    }
+
+    public function write(Spreadsheet $workbook, $stream): void
+    {
+        (new Xlsx($workbook))->save($stream);
+    }
+
+    private function latestReports(): Collection
+    {
+        return DailySalesReport::with(['branch', 'transactions'])
+            ->orderBy('report_date')->orderByDesc('created_at')->get()
+            ->groupBy(fn (DailySalesReport $report) => $report->branch_id.'|'.$report->report_date->toDateString())
+            ->map(fn (Collection $reports) => $reports->first())
+            ->sortBy(fn (DailySalesReport $report) => $report->report_date->toDateString())
+            ->values();
+    }
+
+    private function writeSalesSheet($sheet, array $salesByDateBranch, $monthStart, $monthEnd): void
+    {
+        foreach (self::BRANCH_COLUMNS as $column) {
+            $sheet->getColumnDimension($column)->setWidth(22);
+        }
+        $row = 4;
+        $runningDevices = 0;
+
+        foreach (CarbonPeriod::create($monthStart, $monthEnd) as $day) {
+            $date = $day->toDateString();
+            $linesByBranch = [];
+            $maxLines = 1;
+            foreach (self::BRANCH_COLUMNS as $code => $column) {
+                $lines = $salesByDateBranch[$date.'|'.$code] ?? [];
+                $linesByBranch[$code] = $lines;
+                $maxLines = max($maxLines, count($lines));
+            }
+
+            $sheet->setCellValue('A'.$row, ExcelDate::PHPToExcel(DateTimeImmutable::createFromMutable($day->copy()->startOfDay())));
+            for ($offset = 0; $offset < $maxLines; $offset++) {
+                foreach (self::BRANCH_COLUMNS as $code => $column) {
+                    if (isset($linesByBranch[$code][$offset])) {
+                        $sheet->setCellValue($column.($row + $offset), $linesByBranch[$code][$offset]);
+                        if ($linesByBranch[$code][$offset] !== 'ZERO' && $linesByBranch[$code][$offset] !== 'SUNDAY') $runningDevices++;
+                    }
+                }
+            }
+            $sheet->setCellValue('M'.($row + $maxLines - 1), $runningDevices);
+            $row += $maxLines;
+        }
+
+        $lastRow = $row - 1;
+        if ($lastRow >= 4) {
+            $sheet->getStyle('B4:K'.$lastRow)->getAlignment()
+                ->setWrapText(true)
+                ->setVertical(Alignment::VERTICAL_TOP);
+            $sheet->getStyle('A4:A'.$lastRow)->getAlignment()->setVertical(Alignment::VERTICAL_TOP);
+            for ($dataRow = 4; $dataRow <= $lastRow; $dataRow++) {
+                $sheet->getRowDimension($dataRow)->setRowHeight(-1);
+            }
+        }
+    }
+
+    private function writeGrossProfitSheet($sheet, Collection $branches, $monthStart, $monthEnd, $today, array $gpBaseline): void
+    {
+        foreach (self::GP_COLUMNS as $code => $column) {
+            $sheet->setCellValue($column.'2', (float) ($branches->get($code)?->daily_target ?? config('dsr.branches.'.$code, 0)));
+        }
+        $branchAliases = [];
+        foreach ($branches as $branch) {
+            foreach (array_merge([$branch->code, $branch->name], $branch->aliases ?? []) as $alias) {
+                $branchAliases[mb_strtolower(trim((string) $alias))] = $branch->code;
+            }
+        }
+
+        $profits = $gpBaseline;
+        $reportDate = $today->copy()->subDay();
+        foreach (self::GP_COLUMNS as $code => $column) {
+            unset($profits[$reportDate->toDateString().'|'.$code]);
+        }
+        Report::query()->whereBetween('date', [$monthStart->toDateString(), $reportDate->toDateString()])
+            ->get()->each(function (Report $report) use (&$profits): void {
+                $profits[$report->date->toDateString().'|'.$report->branch] = (float) $report->gp;
+            });
+        SageSalesReport::query()->whereDate('date_from', '>=', $monthStart->toDateString())
+            ->whereDate('date_to', '<=', $monthEnd->toDateString())->with('items')->orderBy('created_at')->get()
+            ->each(function (SageSalesReport $report) use (&$profits, $branchAliases) {
+                if (!$report->date_from || !$report->date_to || !$report->date_from->equalTo($report->date_to)) return;
+                $branchCode = $branchAliases[mb_strtolower(trim((string) $report->project_code))] ?? null;
+                if (!$branchCode) return;
+                $profits[$report->date_from->toDateString().'|'.$branchCode] = (float) $report->total_profit;
+            });
+
+        $row = 4;
+        foreach (CarbonPeriod::create($monthStart, $monthEnd) as $day) {
+            $date = $day->toDateString();
+            $sheet->setCellValue('A'.$row, ExcelDate::PHPToExcel(DateTimeImmutable::createFromMutable($day->copy()->startOfDay())));
+            foreach (self::GP_COLUMNS as $code => $column) {
+                if (isset($profits[$date.'|'.$code])) $sheet->setCellValue($column.$row, $profits[$date.'|'.$code]);
+                elseif ($day->isSunday() && $code !== 'VIL') $sheet->setCellValue($column.$row, 'SUNDAY');
+                elseif ($date === $reportDate->toDateString()) $sheet->setCellValue($column.$row, 'NIL');
+            }
+            $sheet->setCellValue('W'.$row, '=IF(COUNT(C'.$row.':U'.$row.')=0,"",SUM(C'.$row.':U'.$row.'))');
+            $sheet->setCellValue('X'.$row, '=IF(A'.$row.'>TODAY(),"",AVERAGE($W$4:W'.$row.'))');
+            $row++;
+        }
+
+        $lastDayRow = $row - 1;
+        $summaryRow = max(35, $lastDayRow + 1);
+        foreach (self::GP_COLUMNS as $code => $column) {
+            $target = (float) ($branches->get($code)?->daily_target ?? config('dsr.branches.'.$code, 0));
+            $operatingDays = 0;
+            $profitToDate = 0.0;
+            foreach (CarbonPeriod::create($monthStart, min($today, $monthEnd)) as $day) {
+                if ($code === 'VIL' || !$day->isSunday()) $operatingDays++;
+                $amount = $profits[$day->toDateString().'|'.$code] ?? null;
+                if (is_numeric($amount)) $profitToDate += (float) $amount;
+            }
+            $achievement = $target > 0 && $operatingDays > 0 ? $profitToDate / ($target * $operatingDays) : 0;
+            $sheet->setCellValue($column.$summaryRow, $achievement);
+            $sheet->getStyle($column.$summaryRow)->getNumberFormat()->setFormatCode('0%');
+        }
+
+        foreach (self::GP_COLUMNS as $column) {
+            for ($dayRow = 4; $dayRow <= $lastDayRow; $dayRow++) {
+                $cell = $sheet->getCell($column.$dayRow);
+                if (is_numeric($cell->getValue())) {
+                    $sheet->getStyle($column.$dayRow)->getFont()->getColor()->setARGB('FF000000');
+                } elseif ($cell->getValue() === 'SUNDAY') {
+                    $sheet->getStyle($column.$dayRow)->getFont()->getColor()->setARGB('FF0070C0');
+                }
+            }
+
+            $highlight = new Conditional();
+            $highlight->setConditionType(Conditional::CONDITION_EXPRESSION);
+            $highlight->addCondition('AND(ISNUMBER('.$column.'4),'.$column.'4>'.$column.'$2)');
+            $highlight->getStyle()->getFont()->getColor()->setARGB('FF008000');
+            $sheet->setConditionalStyles($column.'4:'.$column.$lastDayRow, [$highlight]);
+        }
+    }
+
+    private function writeAnalysisSheet($sheet, Collection $reports, Collection $sageReports, Collection $branches, array $baseline, $monthStart): void
+    {
+        $sheet->setCellValue('E1', 'CHS');
+        $monthly = $baseline;
+        $currentMonth = $monthStart->format('Y-m');
+        // The DSR Analysis sheet is a device count. Do not derive it from the
+        // Sales sheet, which may contain baseline rows or non-device products.
+        // Keep a branch blank until a daily return arrives so missing reports
+        // are not presented as confirmed zero-device days.
+        unset($monthly[$currentMonth]);
+        foreach ($reports as $report) {
+            $month = $report->report_date->format('Y-m');
+            $code = $report->branch->code;
+            $count = $report->transactions->where('category', 'device')->sum(fn ($transaction) => max(1, (int) round((float) ($transaction->quantity ?? 1))));
+            if ($month === $currentMonth && $code !== 'eCOM') {
+                $monthly[$currentMonth][$code] ??= 0;
+                $monthly[$currentMonth][$code] += $count;
+            }
+            elseif (!isset($baseline[$month][$code])) {
+                $monthly[$month][$code] ??= 0;
+                $monthly[$month][$code] += $count;
+            }
+        }
+        $dailyKeys = $reports->mapWithKeys(fn (DailySalesReport $report) => [$report->report_date->toDateString().'|'.$report->branch->code => true]);
+        $sageByDateBranch = [];
+        foreach ($sageReports as $report) {
+            if (!$report->date_from || !$report->date_to || !$report->date_from->equalTo($report->date_to)) continue;
+            $date = $report->date_from->toDateString();
+            if (substr($date, 0, 7) !== $currentMonth) continue;
+            $branch = $this->branchForProject($branches, $report->project_code);
+            if (!$branch || $branch->code === 'eCOM') continue;
+            $key = $date.'|'.$branch->code;
+            if (!$dailyKeys->has($key)) $sageByDateBranch[$key][] = $report;
+        }
+        foreach ($sageByDateBranch as $key => $reportsForDay) {
+            [, $code] = explode('|', $key, 2);
+            $monthly[$currentMonth][$code] ??= 0;
+            foreach ($reportsForDay as $report) {
+                foreach ($report->items as $item) {
+                    if ($this->isSageDeviceItem($item->item_code, $item->item_description)) {
+                        $monthly[$currentMonth][$code] += max(1, (int) round((float) ($item->quantity_sold ?? 1)));
+                    }
+                }
+            }
+        }
+        ksort($monthly);
+
+        $row = 5;
+        foreach ($monthly as $month => $counts) {
+            $date = DateTimeImmutable::createFromFormat('!Y-m-d', $month.'-01');
+            $sheet->setCellValue('A'.$row, ExcelDate::PHPToExcel($date));
+            foreach (array_slice(self::BRANCH_COLUMNS, 0, 9, true) as $code => $column) {
+                if ($branches->has($code) && array_key_exists($code, $counts)) $sheet->setCellValue($column.$row, $counts[$code]);
+            }
+            $sheet->setCellValue('K'.$row, '=SUM(B'.$row.':J'.$row.')');
+            $row++;
+        }
+    }
+
+    private function clearRange($sheet, string $range): void
+    {
+        foreach ($sheet->rangeToArray($range, null, false, false, true) as $row => $cells) {
+            foreach (array_keys($cells) as $column) $sheet->setCellValue($column.$row, null);
+        }
+    }
+
+    private function salesBaseline($sheet, $monthStart, $monthEnd): array
+    {
+        $baseline = [];
+        $date = null;
+        for ($row = 4; $row <= $sheet->getHighestRow(); $row++) {
+            $value = $sheet->getCell('A'.$row)->getValue();
+            if (is_numeric($value) && (float) $value > 10000) {
+                $date = ExcelDate::excelToDateTimeObject((float) $value)->format('Y-m-d');
+            }
+            if (!$date || $date < $monthStart->toDateString() || $date > $monthEnd->toDateString()) continue;
+            foreach (self::BRANCH_COLUMNS as $code => $column) {
+                $item = trim((string) $sheet->getCell($column.$row)->getValue());
+                if ($item !== '') $baseline[$date.'|'.$code][] = $item;
+            }
+        }
+        return $baseline;
+    }
+
+    private function mergeSalesData(array $baseline, Collection $reports, $monthStart, $monthEnd): array
+    {
+        $merged = $baseline;
+        $reportsByDateBranch = $reports->keyBy(fn (DailySalesReport $report) => $report->report_date->toDateString().'|'.$report->branch->code);
+        foreach ($reportsByDateBranch as $key => $report) {
+            $lines = [];
+            foreach ($report->transactions->where('category', 'device') as $transaction) {
+                $quantity = max(1, (int) round((float) ($transaction->quantity ?? 1)));
+                for ($i = 0; $i < $quantity; $i++) $lines[] = trim((string) $transaction->item_name) ?: 'UNSPECIFIED DEVICE';
+            }
+            $merged[$key] = $lines ?: ['ZERO'];
+        }
+        foreach (CarbonPeriod::create($monthStart, $monthEnd) as $day) {
+            if (!$day->isSunday()) continue;
+            foreach (self::BRANCH_COLUMNS as $code => $column) {
+                if ($code === 'VIL') continue;
+                $key = $day->toDateString().'|'.$code;
+                if (!isset($merged[$key])) $merged[$key] = ['SUNDAY'];
+            }
+        }
+        return $merged;
+    }
+
+    private function mergeSageDeviceSales(array $sales, Collection $dailyReports, Collection $sageReports, Collection $branches, $monthStart, $monthEnd): array
+    {
+        $dailyKeys = $dailyReports->mapWithKeys(fn (DailySalesReport $report) => [$report->report_date->toDateString().'|'.$report->branch->code => true]);
+        $sageKeys = [];
+        foreach ($sageReports as $report) {
+            if (!$report->date_from || !$report->date_to || !$report->date_from->equalTo($report->date_to)) continue;
+            $date = $report->date_from->toDateString();
+            if ($date < $monthStart->toDateString() || $date > $monthEnd->toDateString()) continue;
+            $branch = $this->branchForProject($branches, $report->project_code);
+            if (!$branch) continue;
+            $key = $date.'|'.$branch->code;
+            if ($dailyKeys->has($key)) continue;
+
+            $devices = [];
+            foreach ($report->items as $item) {
+                if (!$this->isSageDeviceItem($item->item_code, $item->item_description)) continue;
+                $quantity = max(1, (int) round((float) ($item->quantity_sold ?? 1)));
+                for ($i = 0; $i < $quantity; $i++) $devices[] = trim((string) $item->item_description);
+            }
+            if ($devices) {
+                $sales[$key] = isset($sageKeys[$key])
+                    ? array_merge($sales[$key] ?? [], $devices)
+                    : $devices;
+                $sageKeys[$key] = true;
+            }
+        }
+        return $sales;
+    }
+
+    private function branchForProject(Collection $branches, ?string $project): ?Branch
+    {
+        $project = mb_strtolower(trim((string) $project));
+        if ($project === '') return null;
+        return $branches->first(function (Branch $branch) use ($project) {
+            return collect(array_merge([$branch->code, $branch->name], $branch->aliases ?? []))
+                ->contains(fn ($alias) => mb_strtolower(trim((string) $alias)) === $project);
+        });
+    }
+
+    private function isSageDeviceItem(?string $code, ?string $description): bool
+    {
+        $label = mb_strtolower(trim((string) $code.' '.(string) $description));
+        if ($label === '' || preg_match('/\b(item code|item description|service|simex|airtime|line|accessor|back\s*cover|cover|screen|protector|glass|charger|cable|battery|earphone|headset|case|adapter|repair|lcd|display)\b/i', $label)) return false;
+        return (bool) preg_match('/\b(phone|mobile|smartphone|handset|smarta|samhe|bontel|samsung|galaxy|redmi|xiaomi|oppo|vivo|tecno|infinix|itel|nokia|iphone|honor|huawei|realme|motorola|pixel)\b/i', $label);
+    }
+
+    private function grossProfitBaseline($sheet, $monthStart, $monthEnd): array
+    {
+        $baseline = [];
+        for ($row = 4; $row <= min(34, $sheet->getHighestRow()); $row++) {
+            $value = $sheet->getCell('A'.$row)->getValue();
+            if (!is_numeric($value) || (float) $value <= 10000) continue;
+            $date = ExcelDate::excelToDateTimeObject((float) $value)->format('Y-m-d');
+            if ($date < $monthStart->toDateString() || $date > $monthEnd->toDateString()) continue;
+            foreach (self::GP_COLUMNS as $code => $column) {
+                $profit = $sheet->getCell($column.$row)->getValue();
+                if ($profit !== null && $profit !== '') $baseline[$date.'|'.$code] = $profit;
+            }
+        }
+        return $baseline;
+    }
+
+    private function analysisBaseline($sheet): array
+    {
+        $baseline = [];
+        $columns = array_slice(self::BRANCH_COLUMNS, 0, 9, true);
+        for ($row = 5; $row <= $sheet->getHighestRow(); $row++) {
+            $value = $sheet->getCell('A'.$row)->getValue();
+            if (!is_numeric($value) || (float) $value <= 10000) continue;
+            $month = ExcelDate::excelToDateTimeObject((float) $value)->format('Y-m');
+            foreach ($columns as $code => $column) {
+                $count = $sheet->getCell($column.$row)->getValue();
+                if (is_numeric($count)) $baseline[$month][$code] = (int) $count;
+            }
+        }
+        return $baseline;
+    }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "tricom-daily-sales-report",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-hosted daily and monthly sales reporting system",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "nodemailer": "^7.0.10"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
