@@ -7,6 +7,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 use App\Support\Audit;
 
 class AccountController extends Controller
@@ -19,7 +20,7 @@ class AccountController extends Controller
             'name' => ['required', 'string', 'max:100'],
             'username' => ['required', 'alpha_dash', 'min:3', 'max:40', 'unique:users,username'],
             'email' => ['nullable', 'email', 'max:254', 'unique:users,email'],
-            'password' => ['required', 'string', 'regex:/^\d{4,}$/D', 'max:200'],
+            'password' => ['required', 'string', Password::default(), 'max:200'],
             'role' => ['required', Rule::in(['branch', 'director'])],
             'branch' => ['nullable', Rule::in(array_keys(config('dsr.branches')))],
         ]);
@@ -45,7 +46,7 @@ class AccountController extends Controller
         $data = $request->validate([
             'email' => ['nullable', 'email', 'max:254', Rule::unique('users', 'email')->ignore($account->id)],
             'active' => ['required', 'boolean'],
-            'password' => ['nullable', 'string', 'regex:/^\d{4,}$/D', 'max:200'],
+            'password' => ['nullable', 'string', Password::default(), 'max:200'],
         ]);
         if (!$data['active'] && $account->isDirector() && User::where('role', 'director')->where('active', true)->count() <= 1) {
             return back()->withErrors(['account' => 'At least one active director account is required.']);

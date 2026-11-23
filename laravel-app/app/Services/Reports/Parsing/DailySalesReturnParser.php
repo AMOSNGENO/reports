@@ -21,6 +21,9 @@ class DailySalesReturnParser
             if (!$this->contains($sheet, 'DAILY SALES RETURN')) continue;
 
             $branchName = trim((string) $sheet->getCell('F7')->getValue());
+            $hasEnteredData = $this->hasEnteredData($sheet);
+            if ($branchName === '' && !$hasEnteredData) continue; // Blank date tabs are unused template worksheets.
+
             $branch = $branches->first(function (Branch $item) use ($branchName) {
                 $names = array_merge([$item->code, $item->name], $item->aliases ?? []);
                 return collect($names)->contains(fn ($name) => mb_strtolower(trim((string) $name)) === mb_strtolower(trim($branchName)));
@@ -28,7 +31,7 @@ class DailySalesReturnParser
             if (!$branch) throw new ReportParseException("Unknown business unit '{$branchName}' on worksheet '{$sheet->getTitle()}'.");
 
             $date = $this->reportDate($sheet);
-            if (!$date && !$this->hasEnteredData($sheet)) continue; // Unused template worksheet.
+            if (!$date && !$hasEnteredData) continue; // Unused template worksheet.
             if (!$date) throw new ReportParseException("Report date is missing or unreadable on worksheet '{$sheet->getTitle()}'.");
 
             $deviceBlock = $this->section($sheet, '1. DEVICE SALES', '2. SERVICE (OUT OF WARRANTY)');

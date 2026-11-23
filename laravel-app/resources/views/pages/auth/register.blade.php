@@ -36,6 +36,8 @@
                 :label="__('Password')"
                 type="password"
                 required
+                minlength="{{ app()->isProduction() ? 12 : 4 }}"
+                maxlength="200"
                 autocomplete="new-password"
                 :placeholder="__('Password')"
                 passwordrules="{{ \Illuminate\Validation\Rules\Password::defaults()->toPasswordRulesString() }}"
@@ -48,6 +50,8 @@
                 :label="__('Confirm password')"
                 type="password"
                 required
+                minlength="{{ app()->isProduction() ? 12 : 4 }}"
+                maxlength="200"
                 autocomplete="new-password"
                 :placeholder="__('Confirm password')"
                 passwordrules="{{ \Illuminate\Validation\Rules\Password::defaults()->toPasswordRulesString() }}"

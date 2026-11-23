@@ -14,7 +14,7 @@ trait PasswordValidationRules
      */
     protected function passwordRules(): array
     {
-        return ['required', 'string', Password::default(), 'regex:/^\d{4,}$/D', 'confirmed'];
+        return ['required', 'string', Password::default(), 'max:200', 'confirmed'];
     }
 
     /**

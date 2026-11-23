@@ -5,6 +5,8 @@ namespace App\Console\Commands;
 use App\Models\User;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rules\Password;
 
 class SetupDirector extends Command
 {
@@ -16,10 +18,17 @@ class SetupDirector extends Command
         $username = strtolower(trim($this->ask('Director username')));
         $name = trim($this->ask('Director name'));
         $email = trim((string) $this->ask('Director email (optional)')) ?: null;
-        $password = $this->secret('Director password (4 or more digits)');
+        $password = $this->secret(app()->isProduction()
+            ? 'Director password (12+ characters, mixed case, number, symbol)'
+            : 'Director password (4+ characters)');
 
-        if (!preg_match('/^\d{4,}$/D', $password)) {
-            $this->error('Use a numeric password with at least 4 digits.');
+        $passwordValidation = Validator::make(
+            ['password' => $password],
+            ['password' => ['required', 'string', Password::default(), 'max:200']],
+        );
+
+        if ($passwordValidation->fails()) {
+            $this->error($passwordValidation->errors()->first('password'));
             return self::FAILURE;
         }
         $user = User::where('username', $username)->first();

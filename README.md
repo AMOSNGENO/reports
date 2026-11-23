@@ -10,7 +10,7 @@ From PowerShell in `laravel-app`:
 php artisan serve --host=127.0.0.1 --port=3000
 ```
 
-Open <http://127.0.0.1:3000/login>. The Laravel database is `laravel-app/database/database.sqlite` and contains the imported branch reports and revisions. The original Node app and `data/reports.sqlite` remain in the workspace as a rollback copy; new Laravel submissions are stored in the Laravel database.
+Open <http://127.0.0.1:3000/login>. The Laravel database is `laravel-app/database/database.sqlite`. This checkout did not include the legacy `data/reports.sqlite` file, so its reports and identities were not imported; see the Laravel README for the current local data state and deployment notes.
 
 See [`laravel-app/README.md`](laravel-app/README.md) for setup, production hosting, director access, email configuration, scheduled backups, and migrations.
 # -Tricom-Technologies-Sales-operations-

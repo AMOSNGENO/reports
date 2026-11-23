@@ -21,11 +21,11 @@ Open `http://127.0.0.1:3000/login`. The first director can be created or reset f
 php artisan dsr:setup-director
 ```
 
-The password is requested interactively and is not written into the command history. Passwords must contain at least 4 digits. Public registration is disabled. Branch reports are collected from email; the dashboard is for directors.
+The password is requested interactively and is not written into the command history. Local development accepts passwords of at least 4 characters. In production, password creation and reset require 12 or more characters with uppercase and lowercase letters, a number, and a symbol. Public registration is disabled. Branch reports are collected from email; the dashboard is for directors.
 
-## Existing data
+## Current local data
 
-The current system data was imported from `../data/reports.sqlite` into `database/database.sqlite`. The import reads the existing file read-only and carries reports and revisions across. Imported identities are retained, but their passwords are replaced with random values because the earlier app used a different password hash. Sign in with the director account that was reset during migration.
+This checkout did not include the legacy `../data/reports.sqlite` file mentioned in older project notes, so its reports and identities were not imported. `database/database.sqlite` was initialized from migrations and then used during local setup. The imported DSR v2 starting workbook and received mail attachments are stored under private local storage and are not included in Git. Treat local data as a separate migration task before production.
 
 ## Production deployment
 
@@ -36,6 +36,7 @@ The current system data was imported from `../data/reports.sqlite` into `databas
 - Set up Laravel's scheduler to run every minute (`php artisan schedule:run`). It checks the reporting inbox every minute and creates nightly SQLite backups, retaining the latest 30 days under `storage/app/private/backups/`.
 - The director dashboard shows the previous day's sales report because today's sales are not complete. Each report is due by 11:59 p.m. East Africa Time on its report date; on Sundays only VIL is expected. At 12:05 a.m. EAT, the scheduler emails one reminder for each branch that missed the previous day's report to its active expected reporters (or its active business unit leader if no reporters are designated). Configure working SMTP settings and map staff email addresses in the director reporting console.
 - Review `storage/logs/laravel.log` and configure centralized logs, HTTPS, firewall rules, and persistent storage for the hosting environment.
+- See [`DEPLOYMENT.md`](DEPLOYMENT.md) and [`.env.production.example`](.env.production.example) for the deployment checklist and required production environment keys. Put real credentials in the host's secret manager; do not commit a populated environment file.
 
 ## Automated reporting
 
@@ -53,7 +54,7 @@ The authenticated director dashboard rebuilds the latest Excel workbook when ope
 
 ## MySQL production database
 
-Local development currently uses the existing SQLite data. For a fresh MySQL production database, create an empty `utf8mb4` database and configure the server environment (never commit production credentials):
+Local development uses SQLite. This checkout did not include the legacy SQLite database, so the current database is not a migration of the previous system. For a fresh MySQL production database, create an empty `utf8mb4` database and configure the server environment (never commit production credentials):
 
 ```dotenv
 DB_CONNECTION=mysql
@@ -64,11 +65,11 @@ DB_USERNAME=tricom_app
 DB_PASSWORD=use-the-host-secret-store
 ```
 
-Then run `php artisan migrate --force` during deployment. The migrations create the full reporting schema and seed the current branch/report-type catalogue. If migrating the existing SQLite data to MySQL, use a controlled database migration/import and verify counts before switching traffic; do not point production at the local SQLite file. MySQL backups must be configured through the hosting provider (the included nightly file backup is SQLite-only).
+Then run `php artisan migrate --force` during deployment. The migrations create the reporting schema and seed the current branch/report-type catalogue. If moving local development records to MySQL, use a controlled database migration/import and verify counts before switching traffic; do not treat this as the previous system's data or point production at the local SQLite file. MySQL backups must be configured through the hosting provider (the included nightly file backup is SQLite-only).
 
 ## Remaining deployment inputs
 
-IMAP host and username are configured locally, but the supplied password failed mailbox authentication. Set a valid `IMAP_PASSWORD` in the local ignored `.env` or deployment secret store, then verify the mailbox connection. SMTP settings also need to be configured in the deployment secret store. Register each report sender on the director console and send a controlled test email before enabling the production cron.
+SMTP credentials are not configured locally. IMAP authentication was verified from this development machine, but the production host must be tested independently. Register each report sender in the director console, review unresolved local import exceptions, and send a controlled test email before enabling production reminders.
 
 Deploy behind HTTPS with `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL`, a private `APP_KEY`, and writable `storage/` and `bootstrap/cache/`. Install PHP 8.3+, PDO MySQL, `mbstring`, `fileinfo`, `openssl`, `xml`, and `zip`; use a VPS if the cPanel account cannot provide the required PHP extensions, persistent private storage, or scheduled cron jobs. Keep `storage/app/private` out of the web root and configure provider-managed MySQL backups and log retention.
 

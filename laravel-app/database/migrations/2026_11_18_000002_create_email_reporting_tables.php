@@ -211,9 +211,10 @@ return new class extends Migration
         });
 
         foreach (config('dsr.branches') as $code => $target) {
+            $branchName = $code === 'NAK' ? 'Nakuru' : $code;
             DB::table('branches')->insertOrIgnore([
-                'code' => $code, 'name' => $code === 'NAK' ? 'Nakuru' : $code,
-                'aliases' => json_encode(array_values(array_unique([$code, $code === 'NAK' ? 'Nakuru' : $code]))),
+                'code' => $code, 'name' => $branchName,
+                'aliases' => json_encode(array_values(array_unique([$code, $branchName, ...config('dsr.branch_aliases.'.$code, [])]))),
                 'daily_target' => $target, 'expected_daily_submission' => true, 'active' => true,
                 'created_at' => now(), 'updated_at' => now(),
             ]);
