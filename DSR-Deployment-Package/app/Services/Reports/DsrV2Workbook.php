@@ -12,7 +12,6 @@ use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Conditional;
-use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use RuntimeException;
 
@@ -122,18 +121,6 @@ class DsrV2Workbook
             $sheet->setCellValue('M'.($row + $maxLines - 1), $runningDevices);
             $row += $maxLines;
         }
-        $lastRow = $row - 1;
-        if ($lastRow >= 4) {
-            $sheet->getStyle('A4:M'.$lastRow)->getFill()->setFillType(Fill::FILL_NONE);
-            $sheet->getStyle('A4:M'.$lastRow)->getFont()->getColor()->setARGB('FF202124');
-            for ($dataRow = 4; $dataRow <= $lastRow; $dataRow++) {
-                foreach (self::BRANCH_COLUMNS as $column) {
-                    $value = $sheet->getCell($column.$dataRow)->getValue();
-                    if ($value === 'NIL') $sheet->getStyle($column.$dataRow)->getFont()->getColor()->setARGB('FF9A351F');
-                    elseif ($value === 'SUNDAY') $sheet->getStyle($column.$dataRow)->getFont()->getColor()->setARGB('FF667085');
-                }
-            }
-        }
     }
 
     private function writeGrossProfitSheet($sheet, Collection $branches, $monthStart, $monthEnd, $today, array $gpBaseline): void
@@ -172,17 +159,6 @@ class DsrV2Workbook
         }
 
         $lastDayRow = $row - 1;
-        if ($lastDayRow >= 4) {
-            $sheet->getStyle('A4:X'.$lastDayRow)->getFill()->setFillType(Fill::FILL_NONE);
-            $sheet->getStyle('A4:X'.$lastDayRow)->getFont()->getColor()->setARGB('FF202124');
-            foreach (self::GP_COLUMNS as $column) {
-                for ($dayRow = 4; $dayRow <= $lastDayRow; $dayRow++) {
-                    if ($sheet->getCell($column.$dayRow)->getValue() === 'SUNDAY') {
-                        $sheet->getStyle($column.$dayRow)->getFont()->getColor()->setARGB('FF667085');
-                    }
-                }
-            }
-        }
         $summaryRow = max(35, $lastDayRow + 1);
         foreach (self::GP_COLUMNS as $code => $column) {
             $target = (float) ($branches->get($code)?->daily_target ?? config('dsr.branches.'.$code, 0));
@@ -202,7 +178,7 @@ class DsrV2Workbook
             $highlight = new Conditional();
             $highlight->setConditionType(Conditional::CONDITION_EXPRESSION);
             $highlight->addCondition('AND(ISNUMBER('.$column.'4),'.$column.'4>'.$column.'$2)');
-            $highlight->getStyle()->getFont()->getColor()->setARGB('FF23734B');
+            $highlight->getStyle()->getFont()->getColor()->setARGB('FF008000');
             $sheet->setConditionalStyles($column.'4:'.$column.$lastDayRow, [$highlight]);
         }
     }
@@ -258,10 +234,6 @@ class DsrV2Workbook
             }
             $sheet->setCellValue('K'.$row, '=SUM(B'.$row.':J'.$row.')');
             $row++;
-        }
-        if ($row > 5) {
-            $sheet->getStyle('A5:L'.($row - 1))->getFill()->setFillType(Fill::FILL_NONE);
-            $sheet->getStyle('A5:L'.($row - 1))->getFont()->getColor()->setARGB('FF202124');
         }
     }
 
