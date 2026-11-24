@@ -15,4 +15,7 @@ return [
         'NAK' => 30000,
         'eCOM' => 30000,
     ],
+    'branch_aliases' => [
+        'JEE' => ['Jeevan'],
+    ],
 ];

@@ -174,7 +174,7 @@ class DsrV2Workbook
         }
         $branchAliases = [];
         foreach ($branches as $branch) {
-            foreach (array_merge([$branch->code, $branch->name], $branch->aliases ?? []) as $alias) {
+            foreach (array_merge([$branch->code, $branch->name], $branch->aliases ?? [], config('dsr.branch_aliases.'.$branch->code, [])) as $alias) {
                 $branchAliases[mb_strtolower(trim((string) $alias))] = $branch->code;
             }
         }

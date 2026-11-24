@@ -50,6 +50,18 @@ class AttachmentIngestionService
         } else {
             $parsed = $parser->parse($absolutePath);
         }
+        if ($type === 'sage_sales_analysis' && !empty($parsed['project_code'])) {
+            $projectLabel = mb_strtolower(trim((string) $parsed['project_code']));
+            $projectBranch = Branch::where('active', true)->get()->first(function (Branch $candidate) use ($projectLabel) {
+                $aliases = array_merge(
+                    [$candidate->code, $candidate->name],
+                    $candidate->aliases ?? [],
+                    config('dsr.branch_aliases.'.$candidate->code, []),
+                );
+                return collect($aliases)->contains(fn ($label) => mb_strtolower(trim((string) $label)) === $projectLabel);
+            });
+            if ($projectBranch) $parsed['project_code'] = $projectBranch->code;
+        }
         if ($type === 'sage_sales_analysis' && empty($parsed['project_code'])) {
             $senderBranch = $attachment->submission?->staff?->branch;
             if ($senderBranch?->active) $parsed['project_code'] = $senderBranch->code;
@@ -59,7 +71,7 @@ class AttachmentIngestionService
             if (preg_match('/Daily Sales Report\s+For\s+(.+)$/i', trim($subject), $match)) {
                 $branchLabel = mb_strtolower(trim($match[1]));
                 $branch = Branch::where('active', true)->get()->first(function (Branch $candidate) use ($branchLabel) {
-                    $labels = array_merge([$candidate->code, $candidate->name], $candidate->aliases ?? []);
+                    $labels = array_merge([$candidate->code, $candidate->name], $candidate->aliases ?? [], config('dsr.branch_aliases.'.$candidate->code, []));
                     return collect($labels)->contains(fn ($label) => mb_strtolower(trim((string) $label)) === $branchLabel);
                 });
                 if ($branch) $parsed['project_code'] = $branch->code;
