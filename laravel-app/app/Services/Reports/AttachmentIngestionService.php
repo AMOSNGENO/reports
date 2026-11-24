@@ -23,14 +23,6 @@ class AttachmentIngestionService
     public function process(EmailAttachment $attachment, ?array $parsedOverride = null): void
     {
         if (in_array($attachment->status, ['processed', 'review', 'duplicate'], true)) return;
-        $previous = EmailAttachment::where('sha256', $attachment->sha256)
-            ->whereIn('status', ['processed', 'review'])
-            ->whereKeyNot($attachment->id)->first();
-        if ($previous) {
-            $attachment->update(['duplicate_of_id' => $previous->id, 'status' => 'duplicate', 'processed_at' => now()]);
-            return;
-        }
-
         $absolutePath = Storage::disk('local')->path($attachment->storage_path);
         if (!is_file($absolutePath)) throw new ReportParseException('The saved attachment file is missing from private storage.');
         $extension = strtolower(pathinfo($attachment->original_filename, PATHINFO_EXTENSION));
@@ -41,6 +33,15 @@ class AttachmentIngestionService
             'sage_sales_analysis' => new SageSalesAnalysisPdfParser(),
             default => throw new UnsupportedReportAttachment('Unsupported or unrecognized report attachment type.'),
         };
+        $reportType = ReportType::where('key', $type)->firstOrFail();
+        $previous = EmailAttachment::where('sha256', $attachment->sha256)
+            ->where('report_type_id', $reportType->id)
+            ->whereIn('status', ['processed', 'review'])
+            ->whereKeyNot($attachment->id)->first();
+        if ($previous) {
+            $attachment->update(['duplicate_of_id' => $previous->id, 'report_type_id' => $reportType->id, 'status' => 'duplicate', 'processed_at' => now()]);
+            return;
+        }
         if ($parsedOverride !== null) {
             $parsed = $parsedOverride;
         } elseif ($type === 'sage_sales_analysis') {
@@ -81,8 +82,6 @@ class AttachmentIngestionService
             $parsed['validation_status'] = 'review';
             $parsed['warnings'][] = 'Branch could not be identified from the Sage PDF, mapped sender, or email subject. Confirm the branch before using these figures.';
         }
-        $reportType = ReportType::where('key', $type)->firstOrFail();
-
         DB::transaction(function () use ($attachment, $parsed, $type, $reportType) {
             $attachment->report_type_id = $reportType->id;
             $attachment->parser_metadata = ['format' => $type];
@@ -157,8 +156,8 @@ class AttachmentIngestionService
         if (in_array($extension, ['xlsx', 'xls'], true)) return 'daily_sales_return';
         if ($extension !== 'pdf') return 'unsupported';
         $text = (new Parser())->parseFile($path)->getText();
-        if (preg_match('/Inventory\s+Valuation/i', $text)) return 'inventory_valuation';
         if (preg_match('/Sales Analysis/i', $text) && preg_match('/Profit\s*%/i', $text)) return 'sage_sales_analysis';
+        if (preg_match('/Inventory\s+Valuation/i', $text)) return 'inventory_valuation';
         return 'unsupported';
     }
 
