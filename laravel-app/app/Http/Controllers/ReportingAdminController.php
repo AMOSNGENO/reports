@@ -243,12 +243,13 @@ class ReportingAdminController extends Controller
         abort_unless($request->user()->isDirector(),403);
         $user=$request->user();
         $cachedPath='reports/consolidated.xlsx';
+        $downloadName=now(config('dsr.timezone'))->subDay()->format('ymd').' DSR.xlsx';
         if(Storage::disk('local')->exists($cachedPath)){
             Audit::record($user->id,'workbook.downloaded','report_export',null,null,['template'=>'dsr_v2','cached'=>true]);
-            return Storage::disk('local')->download($cachedPath,'tricom-dsr-v2.xlsx',['Content-Type'=>'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
+            return Storage::disk('local')->download($cachedPath,$downloadName,['Content-Type'=>'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
         }
         $book=$generator->generate();
         Audit::record($user->id,'workbook.downloaded','report_export',null,null,['template'=>'dsr_v2','cached'=>false]);
-        return response()->streamDownload(fn()=> $generator->write($book,fopen('php://output','wb')),'tricom-dsr-v2.xlsx',['Content-Type'=>'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
+        return response()->streamDownload(fn()=> $generator->write($book,fopen('php://output','wb')),$downloadName,['Content-Type'=>'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
     }
 }
