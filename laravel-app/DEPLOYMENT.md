@@ -30,6 +30,7 @@ The current workbook baseline and mail attachments are in private local storage 
 
 ## Email and scheduled work
 
+- To email the daily workbook at 11:59 p.m. Nairobi time, set `DSR_REPORT_EMAILS` to comma-separated recipient addresses and verify SMTP delivery.
 - Set SMTP host, port, encryption scheme, credentials, sender address, and sender name. Verify one controlled outbound email before enabling reminders.
 - Set the reporting mailbox IMAP password in the production secret store and test a connect-only login from the host. Local authentication does not prove that the production host can reach the mail server.
 - Register active report senders and branch mappings in `/admin/reporting`. Review and resolve the current local import exceptions before relying on the generated figures.

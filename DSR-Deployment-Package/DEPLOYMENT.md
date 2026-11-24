@@ -14,7 +14,7 @@ This package contains the Laravel application source and built browser assets. P
 
 1. Upload and extract the ZIP outside the web root, then point the site document root to the extracted `public/` folder. Enable HTTPS.
 2. Copy `.env.example` to `.env`. Set `APP_ENV=production`, `APP_DEBUG=false`, the HTTPS `APP_URL`, and a unique `APP_KEY`. Set `APP_KEY` with `php artisan key:generate` on the server.
-3. Set valid `IMAP_*` values in the hosting provider's secret manager or `.env`, including the rotated reporting-mailbox password. Configure `MAIL_*` if email notifications are required. Never publish `.env` or put it in `public/`.
+3. Set valid `IMAP_*` values in the hosting provider's secret manager or `.env`, including the rotated reporting-mailbox password. Configure `MAIL_*` if email notifications are required. To email the workbook at 11:59 p.m. Nairobi time, set `DSR_REPORT_EMAILS` to comma-separated recipient addresses and verify SMTP delivery first. Never publish `.env` or put it in `public/`.
 4. Run `composer install --no-dev --optimize-autoloader` in the extracted app directory. Run `php artisan migrate --force`. This ZIP contains an empty SQLite database file for a fresh installation; migrations create the reporting tables and branch catalogue.
 5. Create the first director with `php artisan dsr:setup-director`. The command asks for the username and password interactively. The application currently requires passwords of at least four digits.
 6. Set directory permissions, configure HTTPS, and run `php artisan optimize` after environment variables are set.

@@ -13,4 +13,5 @@ if (config('database.default') === 'sqlite') {
 }
 Schedule::command('reports:process-inbox')->everyMinute()->withoutOverlapping();
 Schedule::command('reports:build-workbook')->everyMinute()->withoutOverlapping();
+Schedule::command('reports:email-workbook')->dailyAt('23:59')->timezone(config('dsr.timezone'))->withoutOverlapping(10);
 Schedule::command('reports:remind-missing')->dailyAt('00:05')->timezone(config('dsr.timezone'))->withoutOverlapping();

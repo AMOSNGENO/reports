@@ -54,6 +54,8 @@ For local Windows development, keep `php artisan schedule:work` running in a sep
 
 The authenticated director dashboard rebuilds the latest Excel workbook when opened, and `reports:build-workbook` refreshes it every minute when Laravel's scheduler is running. It uses the attached `resources/templates/dsr-v2-template.xlsx` layout: `Sales`, `GP`, and `Analysis`. Existing workbook figures are retained as a baseline; emailed daily sales reports replace matching branch and date entries, while Sage profit is added to `GP` when a one-day Sage Sales Analysis report identifies a branch by project code. Month-to-date device counts update `Analysis`.
 
+Set `DSR_REPORT_EMAILS` in the server environment to one or more comma-separated recipients to email the previous-day workbook each day at 11:59 p.m. Africa/Nairobi time. Configure and verify the `MAIL_*` SMTP settings before enabling delivery.
+
 ## MySQL production database
 
 Local development uses SQLite. This checkout did not include the legacy SQLite database, so the current database is not a migration of the previous system. For a fresh MySQL production database, create an empty `utf8mb4` database and configure the server environment (never commit production credentials):
