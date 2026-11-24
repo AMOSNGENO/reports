@@ -37,6 +37,6 @@ The current workbook baseline and mail attachments are in private local storage 
 
 ## Go-live checks
 
-- Reset the director password to a unique strong password. Production password creation and reset require 12+ characters with uppercase and lowercase letters, a number, and a symbol.
+- Set the director password during setup. Password creation and reset require at least 4 characters.
 - Verify HTTPS login, role protections, workbook download, private attachment access, a controlled report import, outbound mail, inbox processing, scheduled backups, and restore access.
 - Keep `storage/logs/laravel.log` or centralized logs available to the application operator.

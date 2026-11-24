@@ -18,9 +18,7 @@ class SetupDirector extends Command
         $username = strtolower(trim($this->ask('Director username')));
         $name = trim($this->ask('Director name'));
         $email = trim((string) $this->ask('Director email (optional)')) ?: null;
-        $password = $this->secret(app()->isProduction()
-            ? 'Director password (12+ characters, mixed case, number, symbol)'
-            : 'Director password (4+ characters)');
+        $password = $this->secret('Director password (4+ characters)');
 
         $passwordValidation = Validator::make(
             ['password' => $password],

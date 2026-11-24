@@ -21,7 +21,7 @@ Open `http://127.0.0.1:3000/login`. The first director can be created or reset f
 php artisan dsr:setup-director
 ```
 
-The password is requested interactively and is not written into the command history. Local development accepts passwords of at least 4 characters. In production, password creation and reset require 12 or more characters with uppercase and lowercase letters, a number, and a symbol. Public registration is disabled. Branch reports are collected from email; the dashboard is for directors.
+The password is requested interactively and is not written into the command history. Password creation and reset require at least 4 characters in all environments. Public registration is disabled. Branch reports are collected from email; the dashboard is for directors.
 
 ## Current local data
 
