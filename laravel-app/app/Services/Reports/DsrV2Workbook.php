@@ -15,6 +15,7 @@ use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Conditional;
+use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use RuntimeException;
 
@@ -148,7 +149,8 @@ class DsrV2Workbook
 
         $lastRow = $row - 1;
         if ($lastRow >= 4) {
-            $sheet->getStyle('A4:M'.$lastRow)->getFont()->getColor()->setARGB('FF000000');
+            $sheet->getStyle('A4:M'.$lastRow)->getFill()->setFillType(Fill::FILL_NONE);
+            $sheet->getStyle('A4:M'.$lastRow)->getFont()->getColor()->setARGB('FF202124');
             $sheet->getStyle('B4:K'.$lastRow)->getAlignment()
                 ->setWrapText(true)
                 ->setVertical(Alignment::VERTICAL_TOP);
@@ -158,9 +160,9 @@ class DsrV2Workbook
                 foreach (self::BRANCH_COLUMNS as $column) {
                     $value = $sheet->getCell($column.$dataRow)->getValue();
                     if ($value === 'NIL') {
-                        $sheet->getStyle($column.$dataRow)->getFont()->getColor()->setARGB('FFFF0000');
+                        $sheet->getStyle($column.$dataRow)->getFont()->getColor()->setARGB('FF9A351F');
                     } elseif ($value === 'SUNDAY') {
-                        $sheet->getStyle($column.$dataRow)->getFont()->getColor()->setARGB('FF0070C0');
+                        $sheet->getStyle($column.$dataRow)->getFont()->getColor()->setARGB('FF667085');
                     }
                 }
             }
@@ -213,6 +215,10 @@ class DsrV2Workbook
         }
 
         $lastDayRow = $row - 1;
+        if ($lastDayRow >= 4) {
+            $sheet->getStyle('A4:X'.$lastDayRow)->getFill()->setFillType(Fill::FILL_NONE);
+            $sheet->getStyle('A4:X'.$lastDayRow)->getFont()->getColor()->setARGB('FF202124');
+        }
         $sheet->getStyle('A4:X'.$lastDayRow)->getFont()->getColor()->setARGB('FF000000');
         $summaryRow = max(35, $lastDayRow + 1);
         foreach (self::GP_COLUMNS as $code => $column) {
@@ -233,25 +239,25 @@ class DsrV2Workbook
             for ($dayRow = 4; $dayRow <= $lastDayRow; $dayRow++) {
                 $cell = $sheet->getCell($column.$dayRow);
                 if (is_numeric($cell->getValue())) {
-                    $sheet->getStyle($column.$dayRow)->getFont()->getColor()->setARGB('FF000000');
+                    $sheet->getStyle($column.$dayRow)->getFont()->getColor()->setARGB('FF202124');
                 } elseif ($cell->getValue() === 'SUNDAY') {
-                    $sheet->getStyle($column.$dayRow)->getFont()->getColor()->setARGB('FF0070C0');
+                    $sheet->getStyle($column.$dayRow)->getFont()->getColor()->setARGB('FF667085');
                 } elseif ($cell->getValue() === 'NIL') {
-                    $sheet->getStyle($column.$dayRow)->getFont()->getColor()->setARGB('FFFF0000');
+                    $sheet->getStyle($column.$dayRow)->getFont()->getColor()->setARGB('FF9A351F');
                 }
             }
 
             $highlight = new Conditional();
             $highlight->setConditionType(Conditional::CONDITION_EXPRESSION);
             $highlight->addCondition('AND(ISNUMBER('.$column.'4),'.$column.'4>'.$column.'$2)');
-            $highlight->getStyle()->getFont()->getColor()->setARGB('FF008000');
+            $highlight->getStyle()->getFont()->getColor()->setARGB('FF23734B');
             $sheet->setConditionalStyles($column.'4:'.$column.$lastDayRow, [$highlight]);
         }
 
         $totalHighlight = new Conditional();
         $totalHighlight->setConditionType(Conditional::CONDITION_EXPRESSION);
         $totalHighlight->addCondition('AND(ISNUMBER(W4),W4>W$2)');
-        $totalHighlight->getStyle()->getFont()->getColor()->setARGB('FF008000');
+        $totalHighlight->getStyle()->getFont()->getColor()->setARGB('FF23734B');
         $sheet->setConditionalStyles('W4:W'.$lastDayRow, [$totalHighlight]);
     }
 
@@ -311,6 +317,10 @@ class DsrV2Workbook
             }
             $sheet->setCellValue('K'.$row, '=SUM(B'.$row.':J'.$row.')');
             $row++;
+        }
+        if ($row > 5) {
+            $sheet->getStyle('A5:L'.($row - 1))->getFill()->setFillType(Fill::FILL_NONE);
+            $sheet->getStyle('A5:L'.($row - 1))->getFont()->getColor()->setARGB('FF202124');
         }
     }
 
