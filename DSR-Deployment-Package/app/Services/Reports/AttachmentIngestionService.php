@@ -45,6 +45,8 @@ class AttachmentIngestionService
             $parsed = $parsedOverride;
         } elseif ($type === 'sage_sales_analysis') {
             $parsed = $parser->parse($absolutePath, $this->inferredReportDateFromFilename($attachment->original_filename));
+        } elseif ($type === 'inventory_valuation') {
+            $parsed = $parser->parse($absolutePath, $attachment->original_filename);
         } else {
             $parsed = $parser->parse($absolutePath);
         }

@@ -8,7 +8,7 @@ use Smalot\PdfParser\Parser;
 
 class InventoryValuationPdfParser
 {
-    public function parse(string $path): array
+    public function parse(string $path, ?string $filename = null): array
     {
         $document = (new Parser())->parseFile($path);
         $text = $document->getText();
@@ -18,6 +18,13 @@ class InventoryValuationPdfParser
         if (preg_match('/(\d{1,2}-[A-Za-z]{3}-\d{2})\s+(\d{2}:\d{2}:\d{2})/', $text, $match)) {
             $date = DateTimeImmutable::createFromFormat('!d-M-y H:i:s', $match[1].' '.$match[2]);
             $timestamp = $date?->format('Y-m-d H:i:s');
+        }
+        if (!$timestamp && $filename && preg_match('/(?<!\d)(\d{8})_(\d{6})(?!\d)/', $filename, $match)) {
+            $date = DateTimeImmutable::createFromFormat('!Ymd His', $match[1].' '.$match[2]);
+            $errors = DateTimeImmutable::getLastErrors();
+            if ($date && (!$errors || ($errors['warning_count'] === 0 && $errors['error_count'] === 0))) {
+                $timestamp = $date->format('Y-m-d H:i:s');
+            }
         }
         if (!$timestamp) throw new ReportParseException('The Inventory Valuation snapshot timestamp was not found.');
 
