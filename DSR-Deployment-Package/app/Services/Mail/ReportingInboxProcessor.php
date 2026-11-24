@@ -106,8 +106,9 @@ class ReportingInboxProcessor
             'last_error' => null,
         ])->save();
 
-        $review = !$staff;
-        if (!$staff) $this->recordError($submission, null, 'sender_mapping', 'UnmappedSender', "Sender email '{$sender}' is not mapped to active staff.");
+        // Sender mappings enrich reporting metadata but are not required when
+        // the attachment itself identifies its branch and report type.
+        $review = false;
         $attachments = $message->getAttachments();
         if ($attachments->isEmpty()) {
             $this->recordError($submission, null, 'attachment_detection', 'NoAttachment', 'Email contains no attachments.');

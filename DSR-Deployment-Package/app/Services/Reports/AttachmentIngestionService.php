@@ -104,12 +104,6 @@ class AttachmentIngestionService
                     }
                     Audit::record(null, 'daily_sales_report.ingested', 'daily_sales_report', $report->id, null, ['branch_id' => $report->branch_id, 'report_date' => $record['report_date'], 'source_attachment_id' => $attachment->id]);
                 }
-                if (!$submitter && $attachment->submission) {
-                    ProcessingError::firstOrCreate(
-                        ['email_submission_id'=>$attachment->email_submission_id,'email_attachment_id'=>$attachment->id,'stage'=>'sender_mapping','status'=>'open'],
-                        ['error_class'=>'UnmappedSender','message'=>'Report sender is not mapped to active staff; attach a staff email mapping to identify the submitter.','attempts'=>1,'last_attempt_at'=>now()]
-                    );
-                }
                 $status = collect($parsed)->contains(fn ($record) => $record['validation_status'] === 'review') ? 'review' : 'processed';
             } elseif ($type === 'inventory_valuation') {
                 $report = InventoryValuationReport::create([

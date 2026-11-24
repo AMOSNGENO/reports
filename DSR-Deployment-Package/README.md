@@ -40,7 +40,7 @@ The current system data was imported from `../data/reports.sqlite` into `databas
 
 The director console at `/admin/reporting` manages sender email-to-staff/branch mappings, daily submission expectations, original-file review, and the retry/resolve queue. Directors can manually upload a historical report while IMAP access is being prepared. Originals are stored under Laravel's private local disk (`storage/app/private`), with SHA-256 hashes and message metadata retained for audit.
 
-The inbox worker runs from `reports:process-inbox`; the scheduler checks unread messages in the dedicated reporting mailbox every minute, regardless of subject. It identifies report type and branch from attachment contents where possible, stores supported attachments, and flags reports whose branch cannot be identified for review. Register the Laravel scheduler with the hosting cron once per minute:
+The inbox worker runs from `reports:process-inbox`; the scheduler checks unread messages in the dedicated reporting mailbox every minute, regardless of subject. It identifies report type and branch from attachment contents where possible, stores supported attachments, and flags reports whose branch cannot be identified for review. Sender mapping is optional when a supported attachment identifies its branch; mappings associate senders with staff records and reminders. Register the Laravel scheduler with the hosting cron once per minute:
 
 ```cron
 * * * * * cd /path/to/laravel-app && php artisan schedule:run >> /dev/null 2>&1
