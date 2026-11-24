@@ -9,6 +9,7 @@ use App\Models\Staff;
 use App\Services\Reports\AttachmentIngestionService;
 use App\Services\Reports\UnsupportedReportAttachment;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Throwable;
@@ -32,7 +33,8 @@ class ReportingInboxProcessor
         $folder = $client->getFolderByName($folderName);
         if (!$folder) throw new \RuntimeException("IMAP folder '{$folderName}' was not found.");
 
-        $counts = ['seen' => 0, 'processed' => 0, 'review' => 0, 'failed' => 0, 'attachments' => 0];
+        $counts = ['seen' => 0, 'processed' => 0, 'review' => 0, 'failed' => 0, 'attachments' => 0, 'workbook_updated' => false];
+        $reportDataChanged = false;
         try {
             // auto@tricom.co.ke is the dedicated reporting mailbox. Accept
             // reports with any subject (including a blank one); branch and
@@ -44,6 +46,7 @@ class ReportingInboxProcessor
                 try {
                     $result = $this->processMessage($message, $mailbox, $folderName);
                     $counts['attachments'] += $result['attachments'];
+                    $reportDataChanged = $reportDataChanged || $result['report_data_changed'];
                     if ($result['failed']) {
                         $counts['failed']++;
                         // Leave the attachments in the admin retry queue without reprocessing them every poll.
@@ -61,6 +64,26 @@ class ReportingInboxProcessor
         } finally {
             $client->disconnect();
         }
+
+        // Build the downloadable workbook as soon as an attachment has produced
+        // report data. This keeps local inbox processing useful even when the
+        // Laravel scheduler is not running as a separate background process.
+        if ($reportDataChanged) {
+            try {
+                $exitCode = Artisan::call('reports:build-workbook');
+                if ($exitCode === 0) {
+                    $counts['workbook_updated'] = true;
+                } else {
+                    Log::error('Workbook rebuild after inbox processing failed.', [
+                        'exit_code' => $exitCode,
+                        'output' => Artisan::output(),
+                    ]);
+                }
+            } catch (Throwable $exception) {
+                Log::error('Workbook rebuild after inbox processing failed.', ['error' => $exception->getMessage()]);
+            }
+        }
+
         return $counts;
     }
 
@@ -74,7 +97,7 @@ class ReportingInboxProcessor
         })->first();
 
         if ($existing && in_array($existing->status, ['processed', 'processed_with_errors', 'needs_review'], true)) {
-            return ['attachments' => 0, 'failed' => false, 'review' => $existing->status !== 'processed'];
+            return ['attachments' => 0, 'failed' => false, 'review' => $existing->status !== 'processed', 'report_data_changed' => false];
         }
 
         $senderRaw = (string) $message->getFrom();
@@ -112,10 +135,10 @@ class ReportingInboxProcessor
         if ($attachments->isEmpty()) {
             $this->recordError($submission, null, 'attachment_detection', 'NoAttachment', 'Email contains no attachments.');
             $submission->update(['status' => 'needs_review', 'processed_at' => now()]);
-            return ['attachments' => 0, 'failed' => false, 'review' => true];
+            return ['attachments' => 0, 'failed' => false, 'review' => true, 'report_data_changed' => false];
         }
 
-        $count = 0; $failed = false;
+        $count = 0; $failed = false; $reportDataChanged = false;
         foreach ($attachments as $part) {
             $filename = trim((string) ($part->name ?: $part->filename ?: 'unnamed-attachment'));
             $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
@@ -146,6 +169,7 @@ class ReportingInboxProcessor
             try {
                 $this->ingestion->process($attachment->fresh());
                 $status = $attachment->fresh()->status;
+                $reportDataChanged = $reportDataChanged || in_array($status, ['processed', 'review'], true);
                 $review = $review || in_array($status, ['review', 'duplicate', 'unsupported'], true);
             } catch (UnsupportedReportAttachment $exception) {
                 $attachment->update(['status' => 'unsupported']);
@@ -162,7 +186,7 @@ class ReportingInboxProcessor
             'status' => $failed ? 'failed' : ($review ? 'processed_with_errors' : 'processed'),
             'processed_at' => $failed ? null : now(),
         ]);
-        return ['attachments' => $count, 'failed' => $failed, 'review' => $review];
+        return ['attachments' => $count, 'failed' => $failed, 'review' => $review, 'report_data_changed' => $reportDataChanged];
     }
 
     private function recordError(EmailSubmission $submission, ?EmailAttachment $attachment, string $stage, string $class, string $message): void

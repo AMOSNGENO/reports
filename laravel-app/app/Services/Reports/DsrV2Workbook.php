@@ -51,7 +51,7 @@ class DsrV2Workbook
         $today = now(config('dsr.timezone'))->startOfDay();
         $monthStart = $today->copy()->startOfMonth();
         $monthEnd = $today->copy()->endOfMonth();
-        $reportDate = $today->copy()->subDay()->toDateString();
+        $reportDate = $today->copy()->subDay();
         $activeBranches = Branch::query()->where('active', true)->get()->keyBy('code');
         $dailyReports = $this->latestReports();
         $sageReports = SageSalesReport::query()
@@ -63,7 +63,7 @@ class DsrV2Workbook
         );
         $salesBaseline = $this->salesBaseline($sales, $monthStart, $monthEnd);
         foreach (self::BRANCH_COLUMNS as $code => $column) {
-            unset($salesBaseline[$reportDate.'|'.$code]);
+            unset($salesBaseline[$reportDate->toDateString().'|'.$code]);
         }
         $salesByDateBranch = $this->mergeSalesData(
             $salesBaseline,
@@ -72,10 +72,14 @@ class DsrV2Workbook
             $monthEnd,
         );
         $salesByDateBranch = $this->mergeSageDeviceSales($salesByDateBranch, $dailyReports, $sageReports, $activeBranches, $monthStart, $monthEnd);
-        foreach (self::BRANCH_COLUMNS as $code => $column) {
-            $key = $reportDate.'|'.$code;
-            if (!isset($salesByDateBranch[$key])) {
-                $salesByDateBranch[$key] = $today->copy()->subDay()->isSunday() && $code !== 'VIL' ? ['SUNDAY'] : ['NONE'];
+        if ($reportDate->greaterThanOrEqualTo($monthStart)) {
+            foreach (CarbonPeriod::create($monthStart, min($reportDate, $monthEnd)) as $day) {
+                foreach (self::BRANCH_COLUMNS as $code => $column) {
+                    $key = $day->toDateString().'|'.$code;
+                    if (!isset($salesByDateBranch[$key])) {
+                        $salesByDateBranch[$key] = $day->isSunday() && $code !== 'VIL' ? ['SUNDAY'] : ['NIL'];
+                    }
+                }
             }
         }
         $gpBaseline = $this->grossProfitBaseline($gp, $monthStart, $monthEnd);
@@ -144,12 +148,21 @@ class DsrV2Workbook
 
         $lastRow = $row - 1;
         if ($lastRow >= 4) {
+            $sheet->getStyle('A4:M'.$lastRow)->getFont()->getColor()->setARGB('FF000000');
             $sheet->getStyle('B4:K'.$lastRow)->getAlignment()
                 ->setWrapText(true)
                 ->setVertical(Alignment::VERTICAL_TOP);
             $sheet->getStyle('A4:A'.$lastRow)->getAlignment()->setVertical(Alignment::VERTICAL_TOP);
             for ($dataRow = 4; $dataRow <= $lastRow; $dataRow++) {
                 $sheet->getRowDimension($dataRow)->setRowHeight(-1);
+                foreach (self::BRANCH_COLUMNS as $column) {
+                    $value = $sheet->getCell($column.$dataRow)->getValue();
+                    if ($value === 'NIL') {
+                        $sheet->getStyle($column.$dataRow)->getFont()->getColor()->setARGB('FFFF0000');
+                    } elseif ($value === 'SUNDAY') {
+                        $sheet->getStyle($column.$dataRow)->getFont()->getColor()->setARGB('FF0070C0');
+                    }
+                }
             }
         }
     }
@@ -191,14 +204,16 @@ class DsrV2Workbook
             foreach (self::GP_COLUMNS as $code => $column) {
                 if (isset($profits[$date.'|'.$code])) $sheet->setCellValue($column.$row, $profits[$date.'|'.$code]);
                 elseif ($day->isSunday() && $code !== 'VIL') $sheet->setCellValue($column.$row, 'SUNDAY');
-                elseif ($date === $reportDate->toDateString()) $sheet->setCellValue($column.$row, 'NIL');
+                elseif ($day->lessThanOrEqualTo($reportDate)) $sheet->setCellValue($column.$row, 'NIL');
             }
             $sheet->setCellValue('W'.$row, '=IF(COUNT(C'.$row.':U'.$row.')=0,"",SUM(C'.$row.':U'.$row.'))');
             $sheet->setCellValue('X'.$row, '=IF(A'.$row.'>TODAY(),"",AVERAGE($W$4:W'.$row.'))');
+            $sheet->getStyle('W'.$row)->getFont()->getColor()->setARGB('FF000000');
             $row++;
         }
 
         $lastDayRow = $row - 1;
+        $sheet->getStyle('A4:X'.$lastDayRow)->getFont()->getColor()->setARGB('FF000000');
         $summaryRow = max(35, $lastDayRow + 1);
         foreach (self::GP_COLUMNS as $code => $column) {
             $target = (float) ($branches->get($code)?->daily_target ?? config('dsr.branches.'.$code, 0));
@@ -221,6 +236,8 @@ class DsrV2Workbook
                     $sheet->getStyle($column.$dayRow)->getFont()->getColor()->setARGB('FF000000');
                 } elseif ($cell->getValue() === 'SUNDAY') {
                     $sheet->getStyle($column.$dayRow)->getFont()->getColor()->setARGB('FF0070C0');
+                } elseif ($cell->getValue() === 'NIL') {
+                    $sheet->getStyle($column.$dayRow)->getFont()->getColor()->setARGB('FFFF0000');
                 }
             }
 
@@ -230,6 +247,12 @@ class DsrV2Workbook
             $highlight->getStyle()->getFont()->getColor()->setARGB('FF008000');
             $sheet->setConditionalStyles($column.'4:'.$column.$lastDayRow, [$highlight]);
         }
+
+        $totalHighlight = new Conditional();
+        $totalHighlight->setConditionType(Conditional::CONDITION_EXPRESSION);
+        $totalHighlight->addCondition('AND(ISNUMBER(W4),W4>W$2)');
+        $totalHighlight->getStyle()->getFont()->getColor()->setARGB('FF008000');
+        $sheet->setConditionalStyles('W4:W'.$lastDayRow, [$totalHighlight]);
     }
 
     private function writeAnalysisSheet($sheet, Collection $reports, Collection $sageReports, Collection $branches, array $baseline, $monthStart): void

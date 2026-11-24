@@ -50,6 +50,8 @@ The inbox worker runs from `reports:process-inbox`; the scheduler checks unread 
 * * * * * cd /path/to/laravel-app && php artisan schedule:run >> /dev/null 2>&1
 ```
 
+For local Windows development, keep `php artisan schedule:work` running in a separate terminal to poll the mailbox automatically. To check immediately, run `php artisan reports:process-inbox` from the Laravel app folder. When an attachment creates report data, inbox processing now rebuilds the downloadable workbook immediately; the result is available from the director dashboard's **Download Excel** link. Previously read messages are not polled; mark an unprocessed message unread in the reporting mailbox before checking again.
+
 The authenticated director dashboard rebuilds the latest Excel workbook when opened, and `reports:build-workbook` refreshes it every minute when Laravel's scheduler is running. It uses the attached `resources/templates/dsr-v2-template.xlsx` layout: `Sales`, `GP`, and `Analysis`. Existing workbook figures are retained as a baseline; emailed daily sales reports replace matching branch and date entries, while Sage profit is added to `GP` when a one-day Sage Sales Analysis report identifies a branch by project code. Month-to-date device counts update `Analysis`.
 
 ## MySQL production database

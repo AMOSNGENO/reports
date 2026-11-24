@@ -36,6 +36,7 @@
         .panel{margin:0 0 22px;padding:22px;background:var(--white);border:1px solid var(--line);border-radius:15px;box-shadow:0 5px 18px #14291b06}
         .panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:15px;margin-bottom:15px}.panel-head h2{margin:0;font-size:18px;letter-spacing:-.3px}.panel-head p{margin:4px 0 0;color:var(--muted);font-size:12px}
         .coverage{display:flex;align-items:center;gap:10px;color:#52665a;font-size:11px;font-weight:750;white-space:nowrap}.coverage strong{color:var(--green);font-size:13px}.progress{height:6px;overflow:hidden;margin:0 0 16px;border-radius:20px;background:#edf2ee}.progress span{display:block;height:100%;border-radius:inherit;background:#29916a}
+        .calendar-panel{margin:0 0 22px;background:#fff;border:1px solid var(--line);border-radius:15px;box-shadow:0 5px 18px #14291b06}.calendar-toggle{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:16px 19px;cursor:pointer;list-style:none}.calendar-toggle::-webkit-details-marker{display:none}.calendar-toggle:focus-visible{outline:3px solid #145b4333;outline-offset:3px;border-radius:12px}.calendar-toggle-copy{display:grid;gap:3px}.calendar-toggle-copy strong{font-size:14px}.calendar-toggle-copy span{color:var(--muted);font-size:11px}.calendar-toggle-action{display:flex;align-items:center;gap:12px;color:var(--green);font-size:12px;font-weight:750}.calendar-toggle-action .calendar-month-label{color:var(--muted);font-weight:600}.calendar-action-hide{display:none}.calendar-panel[open] .calendar-action-open{display:none}.calendar-panel[open] .calendar-action-hide{display:inline}.calendar-chevron{display:grid;width:28px;height:28px;place-items:center;border:1px solid var(--line);border-radius:8px;font-size:17px;transition:transform .15s}.calendar-panel[open] .calendar-chevron{transform:rotate(180deg)}.calendar-content{padding:0 19px 19px}.calendar-content .panel-head{padding-top:16px;border-top:1px solid #edf1ed}.calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:7px}.calendar-weekday{text-align:center;padding:5px;color:var(--muted);font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.06em}.calendar-day{display:flex;min-height:78px;flex-direction:column;align-items:flex-start;gap:6px;padding:10px;border:1px solid #e8eee9;border-radius:10px;background:#fff;color:var(--ink);text-decoration:none;transition:border-color .15s,background .15s}.calendar-day:hover{border-color:#92bba1;background:#f6fbf7}.calendar-day.selected{border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green);background:#f2f8f3}.calendar-day.muted-day{background:#f8faf8;color:#a3ada5}.calendar-day.future{opacity:.55;pointer-events:none}.calendar-day-number{font-size:13px;font-weight:800}.calendar-day-count{color:var(--muted);font-size:10px}.calendar-day.has-reports .calendar-day-count{color:var(--green);font-weight:750}.calendar-nav{display:flex;align-items:center;gap:8px}.calendar-nav a{display:grid;width:34px;height:34px;place-items:center;border:1px solid var(--line);border-radius:9px;color:var(--green);text-decoration:none;font-size:18px}.calendar-nav a:hover{background:var(--mint)}
         .table-wrap{overflow-x:auto;border:1px solid #edf1ed;border-radius:11px}table{width:100%;border-collapse:collapse;white-space:nowrap}th{padding:11px 13px;background:#f8faf8;color:#718077;text-align:left;text-transform:uppercase;letter-spacing:.07em;font-size:9px;font-weight:800}td{padding:11px 13px;border-top:1px solid #edf1ed;color:#34463b;font-size:12px}tbody tr:hover{background:#fbfdfb}.branch-code{font-weight:800;color:var(--ink)}
         .status{display:inline-flex;align-items:center;gap:7px;padding:5px 9px;border-radius:30px;font-size:10px;font-weight:750}.status:before{width:6px;height:6px;border-radius:50%;background:currentColor;content:""}.received{background:#eaf6ed;color:#246044}.pending{background:var(--amber);color:#815915}.overdue{background:var(--red);color:#9a362a}.partial{background:var(--blue);color:#4a5784}
         .accounts-head{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;margin:34px 0 14px}.accounts-head h2{margin:0;font-size:21px;letter-spacing:-.4px}.accounts-head p{margin:4px 0 0;color:var(--muted);font-size:12px}
@@ -106,6 +107,41 @@
         $branchCount = $reportStatuses->count();
         $receivedPercent = $branchCount ? (int) round(($receivedCount / $branchCount) * 100) : 0;
     @endphp
+    <details class="calendar-panel" {{ $calendarOpen ? 'open' : '' }}>
+        <summary class="calendar-toggle" aria-controls="report-calendar-content">
+            <span class="calendar-toggle-copy"><strong>Report calendar</strong><span>Select a date to review branch submissions.</span></span>
+            <span class="calendar-toggle-action"><span class="calendar-month-label">{{ $calendarMonth->format('F Y') }}</span><span class="calendar-action-open">Open calendar</span><span class="calendar-action-hide">Hide calendar</span><span class="calendar-chevron" aria-hidden="true">⌄</span></span>
+        </summary>
+        <div class="calendar-content" id="report-calendar-content">
+        <div class="panel-head">
+            <div><h2>Report calendar</h2><p>Select a date to review which branches submitted their daily report.</p></div>
+            <div class="calendar-nav" aria-label="Calendar month navigation">
+                <a href="{{ route('dashboard', ['calendar_month' => $previousCalendarMonth, 'date' => $reportDate->toDateString(), 'calendar_open' => 1]) }}" aria-label="Previous month">‹</a>
+                <strong>{{ $calendarMonth->format('F Y') }}</strong>
+                <a href="{{ route('dashboard', ['calendar_month' => $nextCalendarMonth, 'date' => $reportDate->toDateString(), 'calendar_open' => 1]) }}" aria-label="Next month">›</a>
+            </div>
+        </div>
+        <div class="calendar-grid" role="grid" aria-label="{{ $calendarMonth->format('F Y') }} report calendar">
+            @foreach(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as $weekday)<div class="calendar-weekday" role="columnheader">{{ $weekday }}</div>@endforeach
+            @foreach($calendarDays as $calendarDay)
+                @php
+                    $calendarDate = $calendarDay->toDateString();
+                    $dayReports = count($calendarReports[$calendarDate] ?? []);
+                    $dayExpected = $calendarDay->isSunday() ? 1 : $calendarBranchCount;
+                    $inDisplayedMonth = $calendarDay->format('Y-m') === $calendarMonth->format('Y-m');
+                    $isFuture = $calendarDay->gt($today);
+                @endphp
+                @if($inDisplayedMonth && !$isFuture)
+                    <a class="calendar-day {{ $calendarDate === $reportDate->toDateString() ? 'selected' : '' }} {{ $dayReports ? 'has-reports' : '' }}" role="gridcell" aria-label="{{ $calendarDay->format('l, j F Y') }}: {{ $dayReports }} of {{ $dayExpected }} branches with reports" aria-current="{{ $calendarDate === $reportDate->toDateString() ? 'date' : 'false' }}" href="{{ route('dashboard', ['calendar_month' => $calendarMonth->format('Y-m'), 'date' => $calendarDate, 'calendar_open' => 1]) }}">
+                        <span class="calendar-day-number">{{ $calendarDay->day }}</span><span class="calendar-day-count">{{ $dayReports }} / {{ $dayExpected }} reports</span>
+                    </a>
+                @else
+                    <div class="calendar-day muted-day {{ $isFuture ? 'future' : '' }}" role="gridcell" aria-hidden="true"><span class="calendar-day-number">{{ $calendarDay->day }}</span></div>
+                @endif
+            @endforeach
+        </div>
+        </div>
+    </details>
     <section class="panel" aria-labelledby="branches-title">
         <div class="panel-head">
             <div>

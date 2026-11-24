@@ -17,5 +17,6 @@ return [
     ],
     'branch_aliases' => [
         'VIL' => ['Village Market'],
+        'JEE' => ['Jeevan'],
     ],
 ];

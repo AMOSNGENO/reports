@@ -23,6 +23,10 @@ class DashboardController extends Controller
         $user = $request->user();
         abort_unless($user->isDirector(), 403, 'Branch reports are collected from email. Dashboard access is for directors.');
         if ($user->isDirector()) {
+            $calendarFilters = $request->validate([
+                'calendar_month' => ['nullable', 'date_format:Y-m'],
+                'date' => ['nullable', 'date', 'before_or_equal:today'],
+            ]);
             $workbookRefreshFailed = false;
             try {
                 Artisan::call('reports:build-workbook');
@@ -37,7 +41,41 @@ class DashboardController extends Controller
                 : null;
             $accounts = \App\Models\User::query()->orderBy('role')->orderBy('name')->get();
             $today = now(config('dsr.timezone'));
-            $reportDate = $today->copy()->subDay();
+            $reportDate = isset($calendarFilters['date'])
+                ? Carbon::parse($calendarFilters['date'], config('dsr.timezone'))
+                : $today->copy()->subDay();
+            $calendarMonth = Carbon::createFromFormat('Y-m', $calendarFilters['calendar_month'] ?? $reportDate->format('Y-m'), config('dsr.timezone'))->startOfMonth();
+            $calendarStart = $calendarMonth->copy()->startOfWeek(Carbon::MONDAY);
+            $calendarEnd = $calendarMonth->copy()->endOfMonth()->endOfWeek(Carbon::SUNDAY);
+            $calendarReports = [];
+            $recordCalendarReport = function (string $date, string $branch) use (&$calendarReports): void {
+                $calendarReports[$date][$branch] = true;
+            };
+            DailySalesReport::query()->whereBetween('report_date', [$calendarMonth->toDateString(), $calendarMonth->copy()->endOfMonth()->toDateString()])
+                ->get(['report_date', 'branch_id'])->each(function (DailySalesReport $report) use ($recordCalendarReport): void {
+                    $recordCalendarReport($report->report_date->toDateString(), $report->branch->code);
+                });
+            Report::query()->whereBetween('date', [$calendarMonth->toDateString(), $calendarMonth->copy()->endOfMonth()->toDateString()])
+                ->get(['date', 'branch'])->each(function (Report $report) use ($recordCalendarReport): void {
+                    $recordCalendarReport($report->date->toDateString(), $report->branch);
+                });
+            EmailSubmission::query()->whereBetween('message_date', [$calendarMonth->toDateString(), $calendarMonth->copy()->endOfMonth()->endOfDay()])
+                ->whereHas('attachments.reportType', fn ($query) => $query->where('key', 'daily_sales_return'))
+                ->with('staff.branch:id,code')
+                ->get(['id', 'staff_id', 'message_date'])->each(function (EmailSubmission $submission) use ($recordCalendarReport): void {
+                    $branch = $submission->staff?->branch;
+                    if ($branch) {
+                        $recordCalendarReport($submission->message_date->toDateString(), $branch->code);
+                    }
+                });
+            $calendarDays = collect();
+            for ($day = $calendarStart->copy(); $day->lte($calendarEnd); $day->addDay()) {
+                $calendarDays->push($day->copy());
+            }
+            $previousCalendarMonth = $calendarMonth->copy()->subMonth()->format('Y-m');
+            $nextCalendarMonth = $calendarMonth->copy()->addMonth()->format('Y-m');
+            $calendarOpen = $request->boolean('calendar_open');
+            $calendarBranchCount = Branch::query()->where('active', true)->where('expected_daily_submission', true)->count();
             $branches = Branch::query()->where('active', true)->where('expected_daily_submission', true)
                 ->when($reportDate->isSunday(), fn ($query) => $query->where('code', 'VIL'))
                 ->orderBy('name')->get();
@@ -58,7 +96,7 @@ class DashboardController extends Controller
                 return ['branch' => $branch, 'received' => $parsed || $legacy || $emailed, 'sage_received' => $sageReceived];
             });
 
-            return view('director-dashboard', compact('user', 'workbookExists', 'workbookUpdatedAt', 'workbookRefreshFailed', 'accounts', 'branches', 'reportStatuses', 'today', 'reportDate'));
+            return view('director-dashboard', compact('user', 'workbookExists', 'workbookUpdatedAt', 'workbookRefreshFailed', 'accounts', 'branches', 'reportStatuses', 'today', 'reportDate', 'calendarMonth', 'calendarDays', 'calendarReports', 'previousCalendarMonth', 'nextCalendarMonth', 'calendarBranchCount', 'calendarOpen'));
         }
         $filters=$request->validate(['date'=>['nullable','date'],'branch'=>['nullable','string','in:'.implode(',',array_keys(config('dsr.branches')))],'report_type'=>['nullable','in:all,legacy,daily_sales_return,inventory_valuation,sage_sales_analysis']]);
         $date = Carbon::parse($filters['date'] ?? now(config('dsr.timezone'))->toDateString())->toDateString();
