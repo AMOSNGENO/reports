@@ -183,7 +183,7 @@
                         <label>Name<input name="name" value="{{ old('name') }}" required maxlength="100"></label>
                         <label>Username<input name="username" value="{{ old('username') }}" required minlength="3" maxlength="40" autocomplete="off"></label>
                         <label class="full">Email (optional)<input name="email" type="email" value="{{ old('email') }}" maxlength="254"></label>
-                        <label class="full">Temporary password<input name="password" type="password" required minlength="{{ app()->isProduction() ? 12 : 4 }}" maxlength="200" autocomplete="new-password"><small>@if(app()->isProduction())Use 12+ characters with uppercase and lowercase letters, a number, and a symbol.@else Use at least 4 characters for local development.@endif</small></label>
+                        <label class="full">Temporary password<input name="password" type="password" required minlength="4" maxlength="200" autocomplete="new-password"><small>Use at least 4 characters.</small></label>
                         <label class="full">Account type<select name="role" id="account-role"><option value="director">Director</option><option value="branch">Branch reporter</option></select></label>
                         <label class="full" id="branch-field" hidden>Branch<select name="branch" id="account-branch"><option value="">Choose a branch</option>@foreach(config('dsr.branches') as $branchCode => $target)<option value="{{ $branchCode }}">{{ $branchCode }}</option>@endforeach</select></label>
                     </div>

@@ -186,7 +186,7 @@ new #[Title('Security settings')] class extends Component {
                 :label="__('New password')"
                 type="password"
                 required
-                minlength="{{ app()->isProduction() ? 12 : 4 }}"
+                minlength="4"
                 maxlength="200"
                 autocomplete="new-password"
                 passwordrules="{{ \Illuminate\Validation\Rules\Password::defaults()->toPasswordRulesString() }}"
@@ -197,7 +197,7 @@ new #[Title('Security settings')] class extends Component {
                 :label="__('Confirm password')"
                 type="password"
                 required
-                minlength="{{ app()->isProduction() ? 12 : 4 }}"
+                minlength="4"
                 maxlength="200"
                 autocomplete="new-password"
                 passwordrules="{{ \Illuminate\Validation\Rules\Password::defaults()->toPasswordRulesString() }}"

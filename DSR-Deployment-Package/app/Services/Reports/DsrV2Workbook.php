@@ -121,6 +121,17 @@ class DsrV2Workbook
             $sheet->setCellValue('M'.($row + $maxLines - 1), $runningDevices);
             $row += $maxLines;
         }
+
+        $lastRow = $row - 1;
+        if ($lastRow >= 4) {
+            $range = 'B4:K'.$lastRow;
+            $sheet->getStyle('B4:M'.$lastRow)->getFont()->getColor()->setARGB('FF202124');
+            $nilValue = new Conditional();
+            $nilValue->setConditionType(Conditional::CONDITION_EXPRESSION);
+            $nilValue->addCondition('B4="NIL"');
+            $nilValue->getStyle()->getFont()->getColor()->setARGB('FFFF0000');
+            $sheet->setConditionalStyles($range, [$nilValue]);
+        }
     }
 
     private function writeGrossProfitSheet($sheet, Collection $branches, $monthStart, $monthEnd, $today, array $gpBaseline): void
@@ -175,11 +186,20 @@ class DsrV2Workbook
         }
 
         foreach (self::GP_COLUMNS as $column) {
-            $highlight = new Conditional();
-            $highlight->setConditionType(Conditional::CONDITION_EXPRESSION);
-            $highlight->addCondition('AND(ISNUMBER('.$column.'4),'.$column.'4>'.$column.'$2)');
-            $highlight->getStyle()->getFont()->getColor()->setARGB('FF008000');
-            $sheet->setConditionalStyles($column.'4:'.$column.$lastDayRow, [$highlight]);
+            $range = $column.'4:'.$column.$lastDayRow;
+            $sheet->getStyle($range)->getFont()->getColor()->setARGB('FF202124');
+
+            $metTarget = new Conditional();
+            $metTarget->setConditionType(Conditional::CONDITION_EXPRESSION);
+            $metTarget->addCondition('AND(ISNUMBER('.$column.'4),'.$column.'4>='.$column.'$2)');
+            $metTarget->getStyle()->getFont()->getColor()->setARGB('FF008000');
+
+            $nilValue = new Conditional();
+            $nilValue->setConditionType(Conditional::CONDITION_EXPRESSION);
+            $nilValue->addCondition($column.'4="NIL"');
+            $nilValue->getStyle()->getFont()->getColor()->setARGB('FFFF0000');
+
+            $sheet->setConditionalStyles($range, [$metTarget, $nilValue]);
         }
     }
 

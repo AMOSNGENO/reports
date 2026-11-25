@@ -38,7 +38,7 @@
                 <label>Name<input name="name" value="{{ old('name') }}" required maxlength="100"></label>
                 <label>Username<input name="username" value="{{ old('username') }}" required minlength="3" maxlength="40" autocomplete="off"></label>
                 <label>Email (optional)<input name="email" type="email" value="{{ old('email') }}" maxlength="254"></label>
-                <label>Temporary password<input name="password" type="password" required pattern="[0-9]{4,}" inputmode="numeric" autocomplete="new-password"><small>Use at least 4 digits.</small></label>
+                <label>Temporary password<input name="password" type="password" required minlength="4" maxlength="200" autocomplete="new-password"><small>Use at least 4 characters.</small></label>
                 <input type="hidden" name="role" value="director">
             </div>
             <button class="button" type="submit">Create user account</button>

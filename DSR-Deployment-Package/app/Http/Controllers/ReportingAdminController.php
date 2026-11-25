@@ -16,6 +16,7 @@ use App\Services\Mail\ReportingInboxProcessor;
 use App\Support\Audit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Throwable;
@@ -199,12 +200,8 @@ class ReportingAdminController extends Controller
         $user=$request->user();
         $cachedPath='reports/consolidated.xlsx';
         $downloadName=now(config('dsr.timezone'))->subDay()->format('dmy').' DSR.xlsx';
-        if(Storage::disk('local')->exists($cachedPath)){
-            Audit::record($user->id,'workbook.downloaded','report_export',null,null,['template'=>'dsr_v2','cached'=>true]);
-            return Storage::disk('local')->download($cachedPath,$downloadName,['Content-Type'=>'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
-        }
-        $book=$generator->generate();
+        Artisan::call('reports:build-workbook');
         Audit::record($user->id,'workbook.downloaded','report_export',null,null,['template'=>'dsr_v2','cached'=>false]);
-        return response()->streamDownload(fn()=> $generator->write($book,fopen('php://output','wb')),$downloadName,['Content-Type'=>'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
+        return Storage::disk('local')->download($cachedPath,$downloadName,['Content-Type'=>'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
     }
 }

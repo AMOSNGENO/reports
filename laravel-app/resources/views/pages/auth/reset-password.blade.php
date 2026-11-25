@@ -26,7 +26,7 @@
                 :label="__('Password')"
                 type="password"
                 required
-                minlength="{{ app()->isProduction() ? 12 : 4 }}"
+                minlength="4"
                 maxlength="200"
                 autocomplete="new-password"
                 :placeholder="__('Password')"
@@ -40,7 +40,7 @@
                 :label="__('Confirm password')"
                 type="password"
                 required
-                minlength="{{ app()->isProduction() ? 12 : 4 }}"
+                minlength="4"
                 maxlength="200"
                 autocomplete="new-password"
                 :placeholder="__('Confirm password')"

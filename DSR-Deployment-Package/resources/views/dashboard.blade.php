@@ -59,7 +59,7 @@
             <div class="field"><label for="account-name">Full name</label><input id="account-name" name="name" required maxlength="100"></div>
             <div class="field"><label for="account-username">Username</label><input id="account-username" name="username" required minlength="3" maxlength="40"></div>
             <div class="field"><label for="account-email">Email address</label><input id="account-email" name="email" type="email"></div>
-            <div class="field"><label for="account-password">Temporary password · 4+ digits</label><input id="account-password" name="password" type="password" required minlength="4" pattern="[0-9]{4,}" inputmode="numeric" placeholder="Numbers only"></div>
+            <div class="field"><label for="account-password">Temporary password</label><input id="account-password" name="password" type="password" required minlength="4" maxlength="200" autocomplete="new-password"></div>
             <div class="field"><label for="account-role">Access level</label><select id="account-role" name="role"><option value="branch">Branch staff</option><option value="director">Director</option></select></div>
             <div class="field"><label for="account-branch">Branch</label><select id="account-branch" name="branch"><option value="">Choose branch</option>@foreach (config('dsr.branches') as $branch => $branchTarget)<option value="{{ $branch }}">{{ $branch }}</option>@endforeach</select></div>
         </div><div class="form-footer"><span class="muted">Public registration is disabled. Only directors can create accounts.</span><button type="submit">Create account</button></div></form>
