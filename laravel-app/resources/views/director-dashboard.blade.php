@@ -32,6 +32,7 @@
         .quick-card{display:flex;align-items:flex-start;gap:15px;min-width:0;padding:21px;background:var(--white);border:1px solid var(--line);border-radius:15px;box-shadow:0 5px 18px #14291b06;transition:transform .16s,box-shadow .16s,border-color .16s}.quick-card:hover{transform:translateY(-2px);border-color:#cbdcd0;box-shadow:0 12px 26px #14291b0c}
         .quick-icon{display:grid;place-items:center;width:42px;height:42px;flex:0 0 42px;border-radius:12px;background:var(--mint);color:var(--green);font-size:18px;font-weight:800}
         .quick-body{flex:1;min-width:0}.quick-card h2{margin:0;font-size:15px;letter-spacing:-.2px}.quick-card p{margin:5px 0 13px;color:var(--muted);font-size:12px}.quick-card .button{min-height:36px;padding:7px 11px;font-size:11px}
+        .range-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:12px}.range-form label{display:grid;gap:4px;color:var(--muted);font-size:10px;font-weight:700}.range-form input{width:100%;min-width:0;height:36px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);font:inherit;font-size:11px}.range-form button{grid-column:1/-1;justify-self:start}
         .updated{margin:10px 0 0!important;font-size:11px!important;color:#78877d!important}
         .panel{margin:0 0 22px;padding:22px;background:var(--white);border:1px solid var(--line);border-radius:15px;box-shadow:0 5px 18px #14291b06}
         .panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:15px;margin-bottom:15px}.panel-head h2{margin:0;font-size:18px;letter-spacing:-.3px}.panel-head p{margin:4px 0 0;color:var(--muted);font-size:12px}
@@ -98,6 +99,18 @@
                 @else
                     <p class="flash" style="background:var(--amber);color:#815915">The first workbook is being prepared.</p>
                 @endif
+            </div>
+        </article>
+        <article class="quick-card">
+            <div class="quick-icon" aria-hidden="true">XLS</div>
+            <div class="quick-body">
+                <h2>Download reports by date</h2>
+                <p>Download the DSR Excel workbook for the selected dates.</p>
+                <form class="range-form" method="GET" action="{{ route('reports.workbook') }}">
+                    <label>From date<input type="date" name="from" value="{{ $reportDate->copy()->startOfMonth()->toDateString() }}" max="{{ $today->toDateString() }}" required></label>
+                    <label>To date<input type="date" name="to" value="{{ $reportDate->toDateString() }}" max="{{ $today->toDateString() }}" required></label>
+                    <button class="button secondary" type="submit">Download Excel</button>
+                </form>
             </div>
         </article>
     </section>

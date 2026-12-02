@@ -8,6 +8,7 @@ use App\Models\Branch;
 use App\Models\Report;
 use Carbon\CarbonPeriod;
 use DateTimeImmutable;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use PhpOffice\PhpSpreadsheet\IOFactory;
@@ -30,7 +31,7 @@ class DsrV2Workbook
         'IKI' => 'M', 'KWA' => 'O', 'MOM' => 'Q', 'NAK' => 'S', 'eCOM' => 'U',
     ];
 
-    public function generate(): Spreadsheet
+    public function generate(?string $from = null, ?string $to = null): Spreadsheet
     {
         $uploadedBaseline = 'reports/source-baseline.xlsx';
         $template = Storage::disk('local')->exists($uploadedBaseline)
@@ -49,8 +50,9 @@ class DsrV2Workbook
         }
 
         $today = now(config('dsr.timezone'))->startOfDay();
-        $monthStart = $today->copy()->startOfMonth();
-        $monthEnd = $today->copy()->endOfMonth();
+        $rangeExport = $from !== null && $to !== null;
+        $monthStart = $rangeExport ? Carbon::parse($from, config('dsr.timezone'))->startOfDay() : $today->copy()->startOfMonth();
+        $monthEnd = $rangeExport ? Carbon::parse($to, config('dsr.timezone'))->startOfDay() : $today->copy()->endOfMonth();
         $reportDate = $today->copy()->subDay();
         $activeBranches = Branch::query()->where('active', true)->get()->keyBy('code');
         $dailyReports = $this->latestReports();
@@ -83,7 +85,7 @@ class DsrV2Workbook
             }
         }
         $gpBaseline = $this->grossProfitBaseline($gp, $monthStart, $monthEnd);
-        $analysisBaseline = $this->analysisBaseline($analysis);
+        $analysisBaseline = $rangeExport ? [] : $this->analysisBaseline($analysis);
 
         $this->clearRange($sales, 'A4:M'.$sales->getHighestRow());
         $this->clearRange($gp, 'A4:X34');
@@ -91,9 +93,10 @@ class DsrV2Workbook
 
         $this->writeSalesSheet($sales, $salesByDateBranch, $monthStart, $monthEnd);
         $this->writeGrossProfitSheet($gp, $activeBranches, $monthStart, $monthEnd, $today, $gpBaseline);
-        $this->writeAnalysisSheet($analysis, $dailyReports, $sageReports, $activeBranches, $analysisBaseline, $monthStart);
+        $analysisReports = $rangeExport ? $monthReports : $dailyReports;
+        $this->writeAnalysisSheet($analysis, $analysisReports, $sageReports, $activeBranches, $analysisBaseline, $monthStart);
 
-        $workbook->getProperties()->setTitle('Daily Sales Report v2');
+        $workbook->getProperties()->setTitle($rangeExport ? 'Daily Sales Report '.$from.' to '.$to : 'Daily Sales Report v2');
         $workbook->getProperties()->setSubject('Automatically consolidated branch sales and Sage gross profit');
         $workbook->getProperties()->setCreator(config('dsr.company'));
 
@@ -280,19 +283,19 @@ class DsrV2Workbook
         foreach ($sageReports as $report) {
             if (!$report->date_from || !$report->date_to || !$report->date_from->equalTo($report->date_to)) continue;
             $date = $report->date_from->toDateString();
-            if (substr($date, 0, 7) !== $currentMonth) continue;
             $branch = $this->branchForProject($branches, $report->project_code);
             if (!$branch || $branch->code === 'eCOM') continue;
             $key = $date.'|'.$branch->code;
             if (!$dailyKeys->has($key)) $sageByDateBranch[$key][] = $report;
         }
         foreach ($sageByDateBranch as $key => $reportsForDay) {
-            [, $code] = explode('|', $key, 2);
-            $monthly[$currentMonth][$code] ??= 0;
+            [$date, $code] = explode('|', $key, 2);
+            $month = substr($date, 0, 7);
+            $monthly[$month][$code] ??= 0;
             foreach ($reportsForDay as $report) {
                 foreach ($report->items as $item) {
                     if ($this->isSageDeviceItem($item->item_code, $item->item_description)) {
-                        $monthly[$currentMonth][$code] += max(1, (int) round((float) ($item->quantity_sold ?? 1)));
+                        $monthly[$month][$code] += max(1, (int) round((float) ($item->quantity_sold ?? 1)));
                     }
                 }
             }
