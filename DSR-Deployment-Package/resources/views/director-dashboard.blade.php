@@ -27,6 +27,18 @@
             <p class="wait">The first Excel report is being prepared. It will appear here after the next scheduled update.</p>
         @endif
     </section>
+    <section class="card" id="date-range-download">
+        <h2>Download reports by date</h2>
+        <p class="hint">Choose the inclusive date range for the Excel workbook.</p>
+        @if($errors->has('from'))<div class="error">{{ $errors->first('from') }}</div>@endif
+        <form method="GET" action="{{ route('reports.workbook') }}">
+            <div class="grid">
+                <label>From date<input type="date" name="from" value="{{ request('from', now(config('dsr.timezone'))->startOfMonth()->toDateString()) }}" max="{{ now(config('dsr.timezone'))->toDateString() }}" required></label>
+                <label>To date<input type="date" name="to" value="{{ request('to', now(config('dsr.timezone'))->toDateString()) }}" max="{{ now(config('dsr.timezone'))->toDateString() }}" required></label>
+            </div>
+            <button class="button" type="submit">Download date range</button>
+        </form>
+    </section>
     <section class="card" id="users">
         <h2>Director accounts</h2>
         <p class="hint">Add another director or create a branch login. New users sign in at <a href="{{ route('login') }}">the sign-in page</a>.</p>

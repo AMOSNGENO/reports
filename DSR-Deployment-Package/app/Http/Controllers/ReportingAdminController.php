@@ -198,6 +198,24 @@ class ReportingAdminController extends Controller
     {
         abort_unless($request->user()->isDirector(),403);
         $user=$request->user();
+        $filters=$request->validate([
+            'from'=>['nullable','date_format:Y-m-d','before_or_equal:today'],
+            'to'=>['nullable','date_format:Y-m-d','after_or_equal:from','before_or_equal:today'],
+        ]);
+        $from=$filters['from']??null;
+        $to=$filters['to']??null;
+        if (($from===null) !== ($to===null)) {
+            return back()->withErrors(['from'=>'Choose both a From date and a To date for the Excel report.']);
+        }
+        if ($from!==null) {
+            $workbook=$generator->generate($from,$to);
+            $downloadName='DSR_'.$from.'_to_'.$to.'.xlsx';
+            Audit::record($user->id,'workbook.downloaded','report_export',null,null,['template'=>'dsr_v2','from'=>$from,'to'=>$to]);
+            return response()->streamDownload(function () use ($generator,$workbook): void {
+                $generator->write($workbook,'php://output');
+                $workbook->disconnectWorksheets();
+            },$downloadName,['Content-Type'=>'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
+        }
         $cachedPath='reports/consolidated.xlsx';
         $downloadName=now(config('dsr.timezone'))->subDay()->format('dmy').' DSR.xlsx';
         Artisan::call('reports:build-workbook');

@@ -5,13 +5,19 @@ namespace App\Services\Reports;
 use App\Models\DailySalesReport;
 use App\Models\SageSalesReport;
 use App\Models\Branch;
+use App\Models\Report;
 use Carbon\CarbonPeriod;
 use DateTimeImmutable;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Storage;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Style\Alignment;
+use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Conditional;
+use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use RuntimeException;
 
@@ -27,9 +33,12 @@ class DsrV2Workbook
         'IKI' => 'M', 'KWA' => 'O', 'MOM' => 'Q', 'NAK' => 'S', 'eCOM' => 'U',
     ];
 
-    public function generate(): Spreadsheet
+    public function generate(?string $from = null, ?string $to = null): Spreadsheet
     {
-        $template = resource_path('templates/dsr-v2-template.xlsx');
+        $uploadedBaseline = 'reports/source-baseline.xlsx';
+        $template = Storage::disk('local')->exists($uploadedBaseline)
+            ? Storage::disk('local')->path($uploadedBaseline)
+            : resource_path('templates/dsr-v2-template.xlsx');
         if (!is_file($template)) {
             throw new RuntimeException('The DSR v2 Excel template is missing.');
         }
@@ -43,8 +52,10 @@ class DsrV2Workbook
         }
 
         $today = now(config('dsr.timezone'))->startOfDay();
-        $monthStart = $today->copy()->startOfMonth();
-        $monthEnd = $today->copy()->endOfMonth();
+        $rangeExport = $from !== null && $to !== null;
+        $monthStart = $rangeExport ? Carbon::parse($from, config('dsr.timezone'))->startOfDay() : $today->copy()->startOfMonth();
+        $monthEnd = $rangeExport ? Carbon::parse($to, config('dsr.timezone'))->startOfDay() : $today->copy()->endOfMonth();
+        $reportDate = $today->copy()->subDay();
         $activeBranches = Branch::query()->where('active', true)->get()->keyBy('code');
         $dailyReports = $this->latestReports();
         $sageReports = SageSalesReport::query()
@@ -54,25 +65,41 @@ class DsrV2Workbook
         $monthReports = $dailyReports->filter(fn (DailySalesReport $report) =>
             $report->report_date->between($monthStart->toDateString(), $monthEnd->toDateString())
         );
+        $salesBaseline = $this->salesBaseline($sales, $monthStart, $monthEnd);
+        foreach (self::BRANCH_COLUMNS as $code => $column) {
+            unset($salesBaseline[$reportDate->toDateString().'|'.$code]);
+        }
         $salesByDateBranch = $this->mergeSalesData(
-            $this->salesBaseline($sales, $monthStart, $monthEnd),
+            $salesBaseline,
             $monthReports,
             $monthStart,
             $monthEnd,
         );
         $salesByDateBranch = $this->mergeSageDeviceSales($salesByDateBranch, $dailyReports, $sageReports, $activeBranches, $monthStart, $monthEnd);
+        $completeThrough = min($reportDate, $monthEnd);
+        if ($completeThrough->greaterThanOrEqualTo($monthStart)) {
+            foreach (CarbonPeriod::create($monthStart, $completeThrough) as $day) {
+                foreach (self::BRANCH_COLUMNS as $code => $column) {
+                    $key = $day->toDateString().'|'.$code;
+                    if (!isset($salesByDateBranch[$key])) {
+                        $salesByDateBranch[$key] = $day->isSunday() && $code !== 'VIL' ? ['SUNDAY'] : ['NIL'];
+                    }
+                }
+            }
+        }
         $gpBaseline = $this->grossProfitBaseline($gp, $monthStart, $monthEnd);
-        $analysisBaseline = $this->analysisBaseline($analysis);
+        $analysisBaseline = $rangeExport ? [] : $this->analysisBaseline($analysis);
 
         $this->clearRange($sales, 'A4:M'.$sales->getHighestRow());
         $this->clearRange($gp, 'A4:X34');
         $this->clearRange($analysis, 'A5:L'.$analysis->getHighestRow());
 
-        $this->writeSalesSheet($sales, $salesByDateBranch, $monthStart, $monthEnd);
+        $this->writeSalesSheet($sales, $salesByDateBranch, $monthStart, $monthEnd, $today);
         $this->writeGrossProfitSheet($gp, $activeBranches, $monthStart, $monthEnd, $today, $gpBaseline);
-        $this->writeAnalysisSheet($analysis, $dailyReports, $sageReports, $activeBranches, $analysisBaseline, $monthStart);
+        $analysisReports = $rangeExport ? $monthReports : $dailyReports;
+        $this->writeAnalysisSheet($analysis, $analysisReports, $sageReports, $activeBranches, $analysisBaseline, $monthStart);
 
-        $workbook->getProperties()->setTitle('Daily Sales Report v2');
+        $workbook->getProperties()->setTitle($rangeExport ? 'Daily Sales Report '.$from.' to '.$to : 'Daily Sales Report v2');
         $workbook->getProperties()->setSubject('Automatically consolidated branch sales and Sage gross profit');
         $workbook->getProperties()->setCreator(config('dsr.company'));
 
@@ -94,12 +121,17 @@ class DsrV2Workbook
             ->values();
     }
 
-    private function writeSalesSheet($sheet, array $salesByDateBranch, $monthStart, $monthEnd): void
+    private function writeSalesSheet($sheet, array $salesByDateBranch, $monthStart, $monthEnd, $today): void
     {
+        foreach (self::BRANCH_COLUMNS as $column) {
+            $sheet->getColumnDimension($column)->setWidth(22);
+        }
         $row = 4;
         $runningDevices = 0;
 
-        foreach (CarbonPeriod::create($monthStart, $monthEnd) as $day) {
+        // Keep future dates out of Sales; the scheduled workbook refresh adds
+        // each new date as it arrives.
+        foreach (CarbonPeriod::create($monthStart, min($today, $monthEnd)) as $day) {
             $date = $day->toDateString();
             $linesByBranch = [];
             $maxLines = 1;
@@ -110,27 +142,49 @@ class DsrV2Workbook
             }
 
             $sheet->setCellValue('A'.$row, ExcelDate::PHPToExcel(DateTimeImmutable::createFromMutable($day->copy()->startOfDay())));
+            if ($day->isSunday()) {
+                $sheet->getStyle('A'.$row)->getFont()->setBold(true);
+            }
             for ($offset = 0; $offset < $maxLines; $offset++) {
                 foreach (self::BRANCH_COLUMNS as $code => $column) {
                     if (isset($linesByBranch[$code][$offset])) {
-                        $sheet->setCellValue($column.($row + $offset), $linesByBranch[$code][$offset]);
-                        if ($linesByBranch[$code][$offset] !== 'ZERO' && $linesByBranch[$code][$offset] !== 'SUNDAY') $runningDevices++;
+                        $value = $linesByBranch[$code][$offset];
+                        if (is_string($value) && strcasecmp(trim($value), 'NIL') === 0) $value = 'NIL';
+                        $sheet->setCellValue($column.($row + $offset), $value);
+                        if ($this->isPhoneItem(null, (string) $value)) $runningDevices++;
                     }
                 }
             }
-            $sheet->setCellValue('M'.($row + $maxLines - 1), $runningDevices);
+            $dateLastRow = $row + $maxLines - 1;
+            $sheet->setCellValue('M'.$dateLastRow, $runningDevices);
+            $sheet->getStyle('A'.$dateLastRow.':M'.$dateLastRow)
+                ->getBorders()->getBottom()->setBorderStyle(Border::BORDER_MEDIUM);
+            $sheet->getStyle('A'.$dateLastRow.':M'.$dateLastRow)
+                ->getBorders()->getBottom()->getColor()->setARGB('FF404040');
             $row += $maxLines;
         }
 
         $lastRow = $row - 1;
         if ($lastRow >= 4) {
+            $sheet->getStyle('B4:K'.$lastRow)->getAlignment()
+                ->setWrapText(true)
+                ->setVertical(Alignment::VERTICAL_TOP);
+            $sheet->getStyle('A4:A'.$lastRow)->getAlignment()->setVertical(Alignment::VERTICAL_TOP);
+            for ($dataRow = 4; $dataRow <= $lastRow; $dataRow++) {
+                $sheet->getRowDimension($dataRow)->setRowHeight(-1);
+            }
+
             $range = 'B4:K'.$lastRow;
             $sheet->getStyle('B4:M'.$lastRow)->getFont()->getColor()->setARGB('FF202124');
             $nilValue = new Conditional();
             $nilValue->setConditionType(Conditional::CONDITION_EXPRESSION);
             $nilValue->addCondition('B4="NIL"');
             $nilValue->getStyle()->getFont()->getColor()->setARGB('FFFF0000');
-            $sheet->setConditionalStyles($range, [$nilValue]);
+            $sundayValue = new Conditional();
+            $sundayValue->setConditionType(Conditional::CONDITION_EXPRESSION);
+            $sundayValue->addCondition('B4="SUNDAY"');
+            $sundayValue->getStyle()->getFont()->setBold(true);
+            $sheet->setConditionalStyles($range, [$nilValue, $sundayValue]);
         }
     }
 
@@ -147,6 +201,14 @@ class DsrV2Workbook
         }
 
         $profits = $gpBaseline;
+        $reportDate = $today->copy()->subDay();
+        foreach (self::GP_COLUMNS as $code => $column) {
+            unset($profits[$reportDate->toDateString().'|'.$code]);
+        }
+        Report::query()->whereBetween('date', [$monthStart->toDateString(), $reportDate->toDateString()])
+            ->get()->each(function (Report $report) use (&$profits): void {
+                $profits[$report->date->toDateString().'|'.$report->branch] = (float) $report->gp;
+            });
         SageSalesReport::query()->whereDate('date_from', '>=', $monthStart->toDateString())
             ->whereDate('date_to', '<=', $monthEnd->toDateString())->with('items')->orderBy('created_at')->get()
             ->each(function (SageSalesReport $report) use (&$profits, $branchAliases) {
@@ -160,12 +222,17 @@ class DsrV2Workbook
         foreach (CarbonPeriod::create($monthStart, $monthEnd) as $day) {
             $date = $day->toDateString();
             $sheet->setCellValue('A'.$row, ExcelDate::PHPToExcel(DateTimeImmutable::createFromMutable($day->copy()->startOfDay())));
+            if ($day->isSunday()) {
+                $sheet->getStyle('A'.$row)->getFont()->setBold(true);
+            }
             foreach (self::GP_COLUMNS as $code => $column) {
                 if (isset($profits[$date.'|'.$code])) $sheet->setCellValue($column.$row, $profits[$date.'|'.$code]);
                 elseif ($day->isSunday() && $code !== 'VIL') $sheet->setCellValue($column.$row, 'SUNDAY');
+                elseif ($day->lessThanOrEqualTo($reportDate)) $sheet->setCellValue($column.$row, 'NIL');
             }
-            $sheet->setCellValue('W'.$row, '=IF(COUNTA(C'.$row.':U'.$row.')=0,"",SUM(C'.$row.':U'.$row.'))');
+            $sheet->setCellValue('W'.$row, '=IF(COUNT(C'.$row.':U'.$row.')=0,"",SUM(C'.$row.':U'.$row.'))');
             $sheet->setCellValue('X'.$row, '=IF(A'.$row.'>TODAY(),"",AVERAGE($W$4:W'.$row.'))');
+            $sheet->getStyle('W'.$row)->getFont()->getColor()->setARGB('FF000000');
             $row++;
         }
 
@@ -187,6 +254,7 @@ class DsrV2Workbook
 
         foreach (self::GP_COLUMNS as $column) {
             $range = $column.'4:'.$column.$lastDayRow;
+            $sheet->getStyle($range)->getFill()->setFillType(Fill::FILL_NONE);
             $sheet->getStyle($range)->getFont()->getColor()->setARGB('FF202124');
 
             $metTarget = new Conditional();
@@ -194,13 +262,33 @@ class DsrV2Workbook
             $metTarget->addCondition('AND(ISNUMBER('.$column.'4),'.$column.'4>='.$column.'$2)');
             $metTarget->getStyle()->getFont()->getColor()->setARGB('FF008000');
 
+            $missedTarget = new Conditional();
+            $missedTarget->setConditionType(Conditional::CONDITION_EXPRESSION);
+            $missedTarget->addCondition('AND(ISNUMBER('.$column.'4),'.$column.'4<'.$column.'$2)');
+            $missedTarget->getStyle()->getFont()->getColor()->setARGB('FFFF0000');
+
             $nilValue = new Conditional();
             $nilValue->setConditionType(Conditional::CONDITION_EXPRESSION);
             $nilValue->addCondition($column.'4="NIL"');
             $nilValue->getStyle()->getFont()->getColor()->setARGB('FFFF0000');
 
-            $sheet->setConditionalStyles($range, [$metTarget, $nilValue]);
+            $sundayValue = new Conditional();
+            $sundayValue->setConditionType(Conditional::CONDITION_EXPRESSION);
+            $sundayValue->addCondition($column.'4="SUNDAY"');
+            $sundayValue->getStyle()->getFont()->setBold(true);
+
+            $sheet->setConditionalStyles($range, [$metTarget, $missedTarget, $nilValue, $sundayValue]);
         }
+
+        $totalHighlight = new Conditional();
+        $totalHighlight->setConditionType(Conditional::CONDITION_EXPRESSION);
+        $totalHighlight->addCondition('AND(ISNUMBER(W4),W4>W$2)');
+        $totalHighlight->getStyle()->getFont()->getColor()->setARGB('FF008000');
+        $totalMissedTarget = new Conditional();
+        $totalMissedTarget->setConditionType(Conditional::CONDITION_EXPRESSION);
+        $totalMissedTarget->addCondition('AND(ISNUMBER(W4),W4<W$2)');
+        $totalMissedTarget->getStyle()->getFont()->getColor()->setARGB('FFFF0000');
+        $sheet->setConditionalStyles('W4:W'.$lastDayRow, [$totalHighlight, $totalMissedTarget]);
     }
 
     private function writeAnalysisSheet($sheet, Collection $reports, Collection $sageReports, Collection $branches, array $baseline, $monthStart): void
@@ -221,7 +309,10 @@ class DsrV2Workbook
                 $monthly[$currentMonth][$code] ??= 0;
                 $monthly[$currentMonth][$code] += $count;
             }
-            elseif (!isset($monthly[$month][$code])) $monthly[$month][$code] = $count;
+            elseif (!isset($baseline[$month][$code])) {
+                $monthly[$month][$code] ??= 0;
+                $monthly[$month][$code] += $count;
+            }
         }
         $dailyKeys = $reports->mapWithKeys(fn (DailySalesReport $report) => [$report->report_date->toDateString().'|'.$report->branch->code => true]);
         $sageByDateBranch = [];
@@ -232,14 +323,16 @@ class DsrV2Workbook
             $branch = $this->branchForProject($branches, $report->project_code);
             if (!$branch || $branch->code === 'eCOM') continue;
             $key = $date.'|'.$branch->code;
-            if (!$dailyKeys->has($key)) $sageByDateBranch[$key] = $report;
+            if (!$dailyKeys->has($key)) $sageByDateBranch[$key][] = $report;
         }
-        foreach ($sageByDateBranch as $key => $report) {
+        foreach ($sageByDateBranch as $key => $reportsForDay) {
             [, $code] = explode('|', $key, 2);
             $monthly[$currentMonth][$code] ??= 0;
-            foreach ($report->items as $item) {
-                if ($this->isSageDeviceItem($item->item_code, $item->item_description)) {
-                    $monthly[$currentMonth][$code] += max(1, (int) round((float) ($item->quantity_sold ?? 1)));
+            foreach ($reportsForDay as $report) {
+                foreach ($report->items as $item) {
+                    if ($this->isPhoneItem($item->item_code, $item->item_description)) {
+                        $monthly[$currentMonth][$code] += max(1, (int) round((float) ($item->quantity_sold ?? 1)));
+                    }
                 }
             }
         }
@@ -276,7 +369,12 @@ class DsrV2Workbook
             if (!$date || $date < $monthStart->toDateString() || $date > $monthEnd->toDateString()) continue;
             foreach (self::BRANCH_COLUMNS as $code => $column) {
                 $item = trim((string) $sheet->getCell($column.$row)->getValue());
-                if ($item !== '') $baseline[$date.'|'.$code][] = $item;
+                if ($item === '') continue;
+                if (in_array(strtoupper($item), ['NIL', 'ZERO', 'SUNDAY'], true)) {
+                    $baseline[$date.'|'.$code][] = strtoupper($item);
+                } elseif ($this->isPhoneItem(null, $item)) {
+                    $baseline[$date.'|'.$code][] = $item;
+                }
             }
         }
         return $baseline;
@@ -289,6 +387,7 @@ class DsrV2Workbook
         foreach ($reportsByDateBranch as $key => $report) {
             $lines = [];
             foreach ($report->transactions->where('category', 'device') as $transaction) {
+                if (!$this->isPhoneItem(null, $transaction->item_name)) continue;
                 $quantity = max(1, (int) round((float) ($transaction->quantity ?? 1)));
                 for ($i = 0; $i < $quantity; $i++) $lines[] = trim((string) $transaction->item_name) ?: 'UNSPECIFIED DEVICE';
             }
@@ -308,6 +407,7 @@ class DsrV2Workbook
     private function mergeSageDeviceSales(array $sales, Collection $dailyReports, Collection $sageReports, Collection $branches, $monthStart, $monthEnd): array
     {
         $dailyKeys = $dailyReports->mapWithKeys(fn (DailySalesReport $report) => [$report->report_date->toDateString().'|'.$report->branch->code => true]);
+        $sageKeys = [];
         foreach ($sageReports as $report) {
             if (!$report->date_from || !$report->date_to || !$report->date_from->equalTo($report->date_to)) continue;
             $date = $report->date_from->toDateString();
@@ -319,11 +419,16 @@ class DsrV2Workbook
 
             $devices = [];
             foreach ($report->items as $item) {
-                if (!$this->isSageDeviceItem($item->item_code, $item->item_description)) continue;
+                if (!$this->isPhoneItem($item->item_code, $item->item_description)) continue;
                 $quantity = max(1, (int) round((float) ($item->quantity_sold ?? 1)));
                 for ($i = 0; $i < $quantity; $i++) $devices[] = trim((string) $item->item_description);
             }
-            if ($devices) $sales[$key] = $devices;
+            if ($devices) {
+                $sales[$key] = isset($sageKeys[$key])
+                    ? array_merge($sales[$key] ?? [], $devices)
+                    : $devices;
+                $sageKeys[$key] = true;
+            }
         }
         return $sales;
     }
@@ -338,10 +443,10 @@ class DsrV2Workbook
         });
     }
 
-    private function isSageDeviceItem(?string $code, ?string $description): bool
+    private function isPhoneItem(?string $code, ?string $description): bool
     {
         $label = mb_strtolower(trim((string) $code.' '.(string) $description));
-        if ($label === '' || preg_match('/\b(item code|item description|service|simex|airtime|line|accessor|back\s*cover|cover|screen|protector|glass|charger|cable|battery|earphone|headset|case|adapter|repair|lcd|display)\b/i', $label)) return false;
+        if ($label === '' || preg_match('/\b(item code|item description|service|simex|airtime|line|accessor(?:y|ies)|back\s*cover|cover|screen|protector|glass|charg(?:er|ing)|cable|battery|earphones?|earbuds?|headsets?|buds|smart\s*watch|watch|case|adapter|repair|lcd|display|power\s*bank|memory\s*card|sd\s*card|stylus|holder|stand|speaker|mouse|keyboard|router|modem)\b/i', $label)) return false;
         return (bool) preg_match('/\b(phone|mobile|smartphone|handset|smarta|samhe|bontel|samsung|galaxy|redmi|xiaomi|oppo|vivo|tecno|infinix|itel|nokia|iphone|honor|huawei|realme|motorola|pixel)\b/i', $label);
     }
 
