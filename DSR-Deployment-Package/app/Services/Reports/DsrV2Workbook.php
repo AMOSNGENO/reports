@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Storage;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Conditional;
@@ -69,6 +70,25 @@ class DsrV2Workbook
         foreach (self::BRANCH_COLUMNS as $code => $column) {
             unset($salesBaseline[$reportDate->toDateString().'|'.$code]);
         }
+        $legacyReports = Report::query()
+            ->whereBetween('date', [$monthStart->toDateString(), $monthEnd->toDateString()])
+            ->get();
+        foreach ($legacyReports as $legacyReport) {
+            $branchCode = null;
+            foreach (array_keys(self::BRANCH_COLUMNS) as $candidate) {
+                if (mb_strtolower(trim((string) $legacyReport->branch)) === mb_strtolower($candidate)) {
+                    $branchCode = $candidate;
+                    break;
+                }
+            }
+            if ($branchCode === null) continue;
+            $devices = is_array($legacyReport->devices) ? $legacyReport->devices : [];
+            $devices = array_values(array_filter(array_map(
+                fn ($device) => trim((string) $device),
+                $devices,
+            ), fn ($device) => $device !== ''));
+            $salesBaseline[$legacyReport->date->toDateString().'|'.$branchCode] = $devices ?: ['ZERO'];
+        }
         $salesByDateBranch = $this->mergeSalesData(
             $salesBaseline,
             $monthReports,
@@ -97,7 +117,10 @@ class DsrV2Workbook
         $this->writeSalesSheet($sales, $salesByDateBranch, $monthStart, $monthEnd, $today);
         $this->writeGrossProfitSheet($gp, $activeBranches, $monthStart, $monthEnd, $today, $gpBaseline);
         $analysisReports = $rangeExport ? $monthReports : $dailyReports;
-        $this->writeAnalysisSheet($analysis, $analysisReports, $sageReports, $activeBranches, $analysisBaseline, $monthStart);
+        $this->writeAnalysisSheet($analysis, $analysisReports, $sageReports, $activeBranches, $analysisBaseline, $monthStart, $legacyReports);
+        $this->trimWorksheet($sales, 'M');
+        $this->trimWorksheet($gp, 'X');
+        $this->trimWorksheet($analysis, 'K');
 
         $workbook->getProperties()->setTitle($rangeExport ? 'Daily Sales Report '.$from.' to '.$to : 'Daily Sales Report v2');
         $workbook->getProperties()->setSubject('Automatically consolidated branch sales and Sage gross profit');
@@ -291,7 +314,7 @@ class DsrV2Workbook
         $sheet->setConditionalStyles('W4:W'.$lastDayRow, [$totalHighlight, $totalMissedTarget]);
     }
 
-    private function writeAnalysisSheet($sheet, Collection $reports, Collection $sageReports, Collection $branches, array $baseline, $monthStart): void
+    private function writeAnalysisSheet($sheet, Collection $reports, Collection $sageReports, Collection $branches, array $baseline, $monthStart, Collection $legacyReports): void
     {
         $sheet->setCellValue('E1', 'CHS');
         $monthly = $baseline;
@@ -315,23 +338,41 @@ class DsrV2Workbook
             }
         }
         $dailyKeys = $reports->mapWithKeys(fn (DailySalesReport $report) => [$report->report_date->toDateString().'|'.$report->branch->code => true]);
+        foreach ($legacyReports as $legacyReport) {
+            $branchCode = null;
+            foreach (array_keys(self::BRANCH_COLUMNS) as $candidate) {
+                if (mb_strtolower(trim((string) $legacyReport->branch)) === mb_strtolower($candidate)) {
+                    $branchCode = $candidate;
+                    break;
+                }
+            }
+            if ($branchCode === null || $branchCode === 'eCOM') continue;
+            $date = $legacyReport->date->toDateString();
+            $key = $date.'|'.$branchCode;
+            if ($dailyKeys->has($key)) continue;
+            $month = substr($date, 0, 7);
+            $devices = is_array($legacyReport->devices) ? $legacyReport->devices : [];
+            $monthly[$month][$branchCode] ??= 0;
+            $monthly[$month][$branchCode] += count(array_filter($devices, fn ($device) => trim((string) $device) !== ''));
+            $dailyKeys->put($key, true);
+        }
         $sageByDateBranch = [];
         foreach ($sageReports as $report) {
             if (!$report->date_from || !$report->date_to || !$report->date_from->equalTo($report->date_to)) continue;
             $date = $report->date_from->toDateString();
-            if (substr($date, 0, 7) !== $currentMonth) continue;
             $branch = $this->branchForProject($branches, $report->project_code);
             if (!$branch || $branch->code === 'eCOM') continue;
             $key = $date.'|'.$branch->code;
             if (!$dailyKeys->has($key)) $sageByDateBranch[$key][] = $report;
         }
         foreach ($sageByDateBranch as $key => $reportsForDay) {
-            [, $code] = explode('|', $key, 2);
-            $monthly[$currentMonth][$code] ??= 0;
+            [$date, $code] = explode('|', $key, 2);
+            $month = substr($date, 0, 7);
+            $monthly[$month][$code] ??= 0;
             foreach ($reportsForDay as $report) {
                 foreach ($report->items as $item) {
                     if ($this->isPhoneItem($item->item_code, $item->item_description)) {
-                        $monthly[$currentMonth][$code] += max(1, (int) round((float) ($item->quantity_sold ?? 1)));
+                        $monthly[$month][$code] += max(1, (int) round((float) ($item->quantity_sold ?? 1)));
                     }
                 }
             }
@@ -355,6 +396,24 @@ class DsrV2Workbook
         foreach ($sheet->rangeToArray($range, null, false, false, true) as $row => $cells) {
             foreach (array_keys($cells) as $column) $sheet->setCellValue($column.$row, null);
         }
+    }
+
+    private function trimWorksheet($sheet, string $lastDataColumn): void
+    {
+        $lastDataRow = max(1, $sheet->getHighestDataRow());
+        $highestRow = $sheet->getHighestRow();
+        if ($highestRow > $lastDataRow) {
+            $sheet->removeRow($lastDataRow + 1, $highestRow - $lastDataRow);
+        }
+
+        $lastDataColumnIndex = Coordinate::columnIndexFromString($lastDataColumn);
+        $highestColumnIndex = Coordinate::columnIndexFromString($sheet->getHighestColumn());
+        if ($highestColumnIndex > $lastDataColumnIndex) {
+            $sheet->removeColumnByIndex($lastDataColumnIndex + 1, $highestColumnIndex - $lastDataColumnIndex);
+        }
+
+        $sheet->getPageSetup()->setPrintArea('A1:'.$lastDataColumn.$lastDataRow);
+        $sheet->setSelectedCell('A1');
     }
 
     private function salesBaseline($sheet, $monthStart, $monthEnd): array

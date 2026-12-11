@@ -16,6 +16,7 @@ return [
         'eCOM' => 30000,
     ],
     'branch_aliases' => [
+        'MOM' => ['Mombasa'],
         'JEE' => ['Jeevan'],
     ],
 ];

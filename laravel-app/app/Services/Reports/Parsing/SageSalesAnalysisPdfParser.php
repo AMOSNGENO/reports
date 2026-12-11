@@ -2,6 +2,7 @@
 
 namespace App\Services\Reports\Parsing;
 
+use App\Models\Branch;
 use App\Services\Reports\ReportParseException;
 use DateTimeImmutable;
 use Smalot\PdfParser\Parser;
@@ -33,6 +34,7 @@ class SageSalesAnalysisPdfParser
         $totals = null;
         $rows = PdfTextRows::fromDocument($document);
         $columns = $this->columnPositions($rows);
+        $branches = Branch::where('active', true)->get();
         foreach ($rows as $row) {
             $cells = $row['cells'];
             $code = null; $description = null; $numeric = []; $rowProject = null;
@@ -40,7 +42,19 @@ class SageSalesAnalysisPdfParser
                 $x = $cell['x']; $value = $cell['text'];
                 if ($x < 80 && $code === null && !preg_match('/^(Project:|Page\s+\d)/i', $value)) $code = $value;
                 elseif ($x >= 80 && $x < 250 && $description === null) $description = $value;
-                if ($x >= 180 && $x < 250 && PdfTextRows::number($value) === null && preg_match('/^[A-Za-z0-9_-]{2,20}$/', trim($value))) $rowProject = trim($value);
+                if (PdfTextRows::number($value) === null) {
+                    $label = mb_strtolower(trim($value));
+                    $branch = $branches->first(function (Branch $candidate) use ($label) {
+                        $names = array_merge(
+                            [$candidate->code, $candidate->name],
+                            $candidate->aliases ?? [],
+                            config('dsr.branch_aliases.'.$candidate->code, []),
+                        );
+                        return collect($names)->contains(fn ($name) => mb_strtolower(trim((string) $name)) === $label);
+                    });
+                    if ($branch) $rowProject = $branch->code;
+                }
+                if ($rowProject === null && $x >= 180 && $x < 250 && PdfTextRows::number($value) === null && preg_match('/^[A-Za-z0-9_-]{2,20}$/', trim($value))) $rowProject = trim($value);
                 if (($number = PdfTextRows::number($value)) !== null && $x >= 250) $numeric[] = ['x' => $x, 'value' => $number];
             }
 

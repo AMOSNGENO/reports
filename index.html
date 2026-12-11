@@ -276,6 +276,11 @@
           <div><label for="dashboardDate">Report date</label><input id="dashboardDate" type="date"></div>
           <div class="actions"><button id="downloadCsv" type="button">Download daily CSV</button></div>
         </div>
+        <div class="toolbar">
+          <div><label for="reportFromDate">From date</label><input id="reportFromDate" type="date"></div>
+          <div><label for="reportToDate">To date</label><input id="reportToDate" type="date"></div>
+          <div class="actions"><button id="downloadRangeCsv" type="button">Download date range CSV</button></div>
+        </div>
       </div>
       <div class="metric-grid" aria-label="Daily report summary">
         <div class="metric"><div class="metric-label">Gross profit today</div><div class="metric-value" id="metricGp">--</div><div class="metric-note" id="metricGpNote">Across reporting branches</div></div>
@@ -859,6 +864,37 @@
       URL.revokeObjectURL(url);
     }
 
+    async function downloadRangeCsv() {
+      const from = $("reportFromDate").value;
+      const to = $("reportToDate").value;
+      if (!from || !to || from > to) {
+        showMessage($("dashboardMessage"), "Choose a valid date range, with the From date on or before the To date.", "error");
+        return;
+      }
+      try {
+        const result = await apiRequest(`/api/reports?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+        const rows = [
+          ["Date", "Branch", "GP", "Devices count", "Devices", "Grand total", "Bankings", "Variance"],
+          ...result.reports.map(report => [
+            report.date, report.branch, report.gp, report.devices.length,
+            report.devices.join("; "), report.grand, report.banked, report.grand - report.banked
+          ])
+        ];
+        const csv = rows.map(row => row.map(escapeCsv).join(",")).join("\r\n");
+        const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `DSR_${from}_to_${to}.csv`;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        showMessage($("dashboardMessage"), `Report downloaded for ${from} to ${to}.`, "success");
+      } catch (error) {
+        showMessage($("dashboardMessage"), `Could not download date range report: ${error.message}`, "error");
+      }
+    }
+
     function downloadMonthCsv() {
       const month = $("dashboardMonth").value;
       if (!/^\d{4}-\d{2}$/.test(month)) {
@@ -1027,6 +1063,7 @@
       drawDashboard();
     });
     $("downloadCsv").addEventListener("click", downloadCsv);
+    $("downloadRangeCsv").addEventListener("click", downloadRangeCsv);
     $("downloadMonthCsv").addEventListener("click", downloadMonthCsv);
     $("downloadBackup").addEventListener("click", downloadDatabaseBackup);
     $("loginForm").addEventListener("submit", async event => {
