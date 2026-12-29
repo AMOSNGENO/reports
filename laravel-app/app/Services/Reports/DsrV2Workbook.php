@@ -13,10 +13,13 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\RichText\RichText;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
+use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Conditional;
+use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use RuntimeException;
 
@@ -31,6 +34,9 @@ class DsrV2Workbook
         'BOU' => 'C', 'VIL' => 'E', 'CHE' => 'G', 'CHS' => 'I', 'JEE' => 'K',
         'IKI' => 'M', 'KWA' => 'O', 'MOM' => 'Q', 'NAK' => 'S', 'eCOM' => 'U',
     ];
+
+    private const NIL_COLOR = 'FFFF0000';
+    private const SUNDAY_COLOR = 'FF0070C0';
 
     public function generate(?string $from = null, ?string $to = null): Spreadsheet
     {
@@ -110,6 +116,9 @@ class DsrV2Workbook
         $this->clearRange($sales, 'A4:M'.$sales->getHighestRow());
         $this->clearRange($gp, 'A4:X34');
         $this->clearRange($analysis, 'A5:L'.$analysis->getHighestRow());
+        // An uploaded starting workbook may carry older conditional formatting (e.g. SUNDAY
+        // black and bold). Excel applies those first, so drop them before adding the current rules.
+        foreach ([$sales, $gp, $analysis] as $sheet) $this->clearConditionalStyles($sheet);
 
         $this->writeSalesSheet($sales, $salesByDateBranch, $monthStart, $monthEnd);
         $this->writeGrossProfitSheet($gp, $activeBranches, $monthStart, $monthEnd, $today, $gpBaseline);
@@ -143,11 +152,18 @@ class DsrV2Workbook
 
     private function writeSalesSheet($sheet, array $salesByDateBranch, $monthStart, $monthEnd): void
     {
-        foreach (self::BRANCH_COLUMNS as $column) {
-            $sheet->getColumnDimension($column)->setWidth(22);
+        // Wide enough for each branch's longest device name, so no name is wrapped or cut off.
+        foreach (self::BRANCH_COLUMNS as $code => $column) {
+            $longest = 0;
+            foreach ($salesByDateBranch as $key => $lines) {
+                if (!str_ends_with($key, '|'.$code)) continue;
+                foreach ($lines as $line) $longest = max($longest, mb_strlen((string) $line));
+            }
+            $sheet->getColumnDimension($column)->setWidth(min(45, max(22, $longest * 1.15 + 2)));
         }
         $row = 4;
         $runningDevices = 0;
+        $dayEndRows = [];
 
         foreach (CarbonPeriod::create($monthStart, $monthEnd) as $day) {
             $date = $day->toDateString();
@@ -160,41 +176,52 @@ class DsrV2Workbook
             }
 
             $sheet->setCellValue('A'.$row, ExcelDate::PHPToExcel(DateTimeImmutable::createFromMutable($day->copy()->startOfDay())));
-            if ($day->isSunday()) {
-                $sheet->getStyle('A'.$row.':M'.($row + $maxLines - 1))->getFont()->setBold(true);
-            }
             for ($offset = 0; $offset < $maxLines; $offset++) {
                 foreach (self::BRANCH_COLUMNS as $code => $column) {
                     if (isset($linesByBranch[$code][$offset])) {
                         $sheet->setCellValue($column.($row + $offset), $linesByBranch[$code][$offset]);
-                        if ($linesByBranch[$code][$offset] === 'SUNDAY') {
-                            $sheet->getStyle($column.($row + $offset))->getFont()->getColor()->setARGB('FF000000');
-                        }
                         if ($linesByBranch[$code][$offset] !== 'ZERO' && $linesByBranch[$code][$offset] !== 'SUNDAY') $runningDevices++;
                     }
                 }
             }
             $sheet->setCellValue('M'.($row + $maxLines - 1), $runningDevices);
+            $dayEndRows[] = $row + $maxLines - 1;
             $row += $maxLines;
         }
 
         $lastRow = $row - 1;
         if ($lastRow >= 4) {
+            // Separator lines left in an uploaded workbook follow its old row layout and would cut
+            // through a day's device list. Remove them and draw one line under each day's last device.
+            for ($dataRow = 4; $dataRow <= $lastRow; $dataRow++) {
+                $borders = $sheet->getStyle('A'.$dataRow.':M'.$dataRow)->getBorders();
+                $borders->getTop()->setBorderStyle(Border::BORDER_NONE);
+                $borders->getBottom()->setBorderStyle(Border::BORDER_NONE);
+            }
+            foreach ($dayEndRows as $endRow) {
+                $sheet->getStyle('A'.$endRow.':M'.$endRow)->getBorders()->getBottom()
+                    ->setBorderStyle(Border::BORDER_MEDIUM)->getColor()->setARGB('FF404040');
+            }
             $sheet->getStyle('B4:K'.$lastRow)->getAlignment()
                 ->setWrapText(true)
                 ->setVertical(Alignment::VERTICAL_TOP);
             $sheet->getStyle('A4:A'.$lastRow)->getAlignment()->setVertical(Alignment::VERTICAL_TOP);
+            $this->plainCentered($sheet, 'A4:M'.$lastRow);
+            // Uploaded workbooks may leave a date format on the running total or "shrink to fit"
+            // on device cells (making some names smaller); reset both.
+            $sheet->getStyle('M4:M'.$lastRow)->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_GENERAL);
+            $sheet->getStyle('B4:K'.$lastRow)->getAlignment()->setShrinkToFit(false);
             for ($dataRow = 4; $dataRow <= $lastRow; $dataRow++) {
                 $sheet->getRowDimension($dataRow)->setRowHeight(-1);
             }
 
             $range = 'B4:K'.$lastRow;
             $sheet->getStyle('B4:M'.$lastRow)->getFont()->getColor()->setARGB('FF202124');
-            $nilValue = new Conditional();
-            $nilValue->setConditionType(Conditional::CONDITION_EXPRESSION);
-            $nilValue->addCondition('B4="NIL"');
-            $nilValue->getStyle()->getFont()->getColor()->setARGB('FFFF0000');
-            $sheet->setConditionalStyles($range, [$nilValue]);
+            $this->colorMarkers($sheet, $range);
+            $sheet->setConditionalStyles($range, [
+                $this->textHighlight('B4', 'NIL', self::NIL_COLOR),
+                $this->textHighlight('B4', 'SUNDAY', self::SUNDAY_COLOR),
+            ]);
         }
     }
 
@@ -205,8 +232,8 @@ class DsrV2Workbook
         }
         $branchAliases = [];
         foreach ($branches as $branch) {
-            foreach (array_merge([$branch->code, $branch->name], $branch->aliases ?? [], config('dsr.branch_aliases.'.$branch->code, [])) as $alias) {
-                $branchAliases[mb_strtolower(trim((string) $alias))] = $branch->code;
+            foreach ($branch->normalizedLabels() as $alias) {
+                $branchAliases[$alias] = $branch->code;
             }
         }
 
@@ -223,7 +250,7 @@ class DsrV2Workbook
             ->whereDate('date_to', '<=', $monthEnd->toDateString())->with('items')->orderBy('created_at')->get()
             ->each(function (SageSalesReport $report) use (&$profits, $branchAliases) {
                 if (!$report->date_from || !$report->date_to || !$report->date_from->equalTo($report->date_to)) return;
-                $branchCode = $branchAliases[mb_strtolower(trim((string) $report->project_code))] ?? null;
+                $branchCode = $branchAliases[Branch::normalizeLabel($report->project_code)] ?? null;
                 if (!$branchCode) return;
                 $profits[$report->date_from->toDateString().'|'.$branchCode] = (float) $report->total_profit;
             });
@@ -232,14 +259,10 @@ class DsrV2Workbook
         foreach (CarbonPeriod::create($monthStart, $monthEnd) as $day) {
             $date = $day->toDateString();
             $sheet->setCellValue('A'.$row, ExcelDate::PHPToExcel(DateTimeImmutable::createFromMutable($day->copy()->startOfDay())));
-            if ($day->isSunday()) {
-                $sheet->getStyle('A'.$row.':X'.$row)->getFont()->setBold(true);
-            }
             foreach (self::GP_COLUMNS as $code => $column) {
                 if (isset($profits[$date.'|'.$code])) $sheet->setCellValue($column.$row, $profits[$date.'|'.$code]);
                 elseif ($day->isSunday() && $code !== 'VIL') {
                     $sheet->setCellValue($column.$row, 'SUNDAY');
-                    $sheet->getStyle($column.$row)->getFont()->getColor()->setARGB('FF000000');
                 }
                 elseif ($day->lessThanOrEqualTo($reportDate)) $sheet->setCellValue($column.$row, 'NIL');
             }
@@ -250,6 +273,7 @@ class DsrV2Workbook
         }
 
         $lastDayRow = $row - 1;
+        $this->plainCentered($sheet, 'A4:X'.$lastDayRow);
         $summaryRow = max(35, $lastDayRow + 1);
         foreach (self::GP_COLUMNS as $code => $column) {
             $target = (float) ($branches->get($code)?->daily_target ?? config('dsr.branches.'.$code, 0));
@@ -269,22 +293,24 @@ class DsrV2Workbook
             $range = $column.'4:'.$column.$lastDayRow;
             $sheet->getStyle($range)->getFont()->getColor()->setARGB('FF202124');
 
-            $branchGp = new Conditional();
-            $branchGp->setConditionType(Conditional::CONDITION_EXPRESSION);
-            $branchGp->addCondition('ISNUMBER('.$column.'4)');
-            $branchGp->getStyle()->getFont()->getColor()->setARGB('FFFF0000');
+            // Profit is green when it meets the branch's daily target (row 2), red when below.
+            $metTarget = new Conditional();
+            $metTarget->setConditionType(Conditional::CONDITION_EXPRESSION);
+            $metTarget->addCondition('AND(ISNUMBER('.$column.'4),'.$column.'4>='.$column.'$2)');
+            $metTarget->getStyle()->getFont()->setBold(false)->getColor()->setARGB('FF008000');
 
-            $nilValue = new Conditional();
-            $nilValue->setConditionType(Conditional::CONDITION_EXPRESSION);
-            $nilValue->addCondition($column.'4="NIL"');
-            $nilValue->getStyle()->getFont()->getColor()->setARGB('FFFF0000');
+            $belowTarget = new Conditional();
+            $belowTarget->setConditionType(Conditional::CONDITION_EXPRESSION);
+            $belowTarget->addCondition('AND(ISNUMBER('.$column.'4),'.$column.'4<'.$column.'$2)');
+            $belowTarget->getStyle()->getFont()->setBold(false)->getColor()->setARGB('FFFF0000');
+            $this->colorMarkers($sheet, $range);
 
-            $sundayValue = new Conditional();
-            $sundayValue->setConditionType(Conditional::CONDITION_EXPRESSION);
-            $sundayValue->addCondition($column.'4="SUNDAY"');
-            $sundayValue->getStyle()->getFont()->getColor()->setARGB('FF000000');
-
-            $sheet->setConditionalStyles($range, [$branchGp, $nilValue, $sundayValue]);
+            $sheet->setConditionalStyles($range, [
+                $metTarget,
+                $belowTarget,
+                $this->textHighlight($column.'4', 'NIL', self::NIL_COLOR),
+                $this->textHighlight($column.'4', 'SUNDAY', self::SUNDAY_COLOR),
+            ]);
         }
 
         $totalHighlight = new Conditional();
@@ -370,6 +396,42 @@ class DsrV2Workbook
             $sheet->setCellValue('K'.$row, '=SUM(B'.$row.':J'.$row.')');
             $row++;
         }
+        if ($row > 5) $this->plainCentered($sheet, 'A5:K'.($row - 1));
+    }
+
+    private function clearConditionalStyles($sheet): void
+    {
+        foreach (array_keys($sheet->getConditionalStylesCollection()) as $range) {
+            $sheet->removeConditionalStyles($range);
+        }
+    }
+
+    /** Data cells are centred, Calibri 12 and never bold, whatever style the template left on them. */
+    private function plainCentered($sheet, string $range): void
+    {
+        $style = $sheet->getStyle($range);
+        $style->getFont()->setBold(false)->setItalic(false)->setName('Calibri')->setSize(12);
+        $style->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+    }
+
+    /** Colour NIL red and SUNDAY blue directly too, for viewers that ignore conditional formatting. */
+    private function colorMarkers($sheet, string $range): void
+    {
+        foreach ($sheet->rangeToArray($range, null, false, false, true) as $row => $cells) {
+            foreach ($cells as $column => $value) {
+                $color = match ($value) { 'NIL' => self::NIL_COLOR, 'SUNDAY' => self::SUNDAY_COLOR, default => null };
+                if ($color) $sheet->getStyle($column.$row)->getFont()->getColor()->setARGB($color);
+            }
+        }
+    }
+
+    private function textHighlight(string $firstCell, string $text, string $color): Conditional
+    {
+        $conditional = new Conditional();
+        $conditional->setConditionType(Conditional::CONDITION_EXPRESSION);
+        $conditional->addCondition($firstCell.'="'.$text.'"');
+        $conditional->getStyle()->getFont()->setBold(false)->getColor()->setARGB($color);
+        return $conditional;
     }
 
     private function clearRange($sheet, string $range): void
@@ -408,7 +470,7 @@ class DsrV2Workbook
             }
             if (!$date || $date < $monthStart->toDateString() || $date > $monthEnd->toDateString()) continue;
             foreach (self::BRANCH_COLUMNS as $code => $column) {
-                $item = trim((string) $sheet->getCell($column.$row)->getValue());
+                $item = (string) $this->plainValue($sheet->getCell($column.$row)->getValue());
                 if ($item !== '') $baseline[$date.'|'.$code][] = $item;
             }
         }
@@ -469,12 +531,7 @@ class DsrV2Workbook
 
     private function branchForProject(Collection $branches, ?string $project): ?Branch
     {
-        $project = mb_strtolower(trim((string) $project));
-        if ($project === '') return null;
-        return $branches->first(function (Branch $branch) use ($project) {
-            return collect(array_merge([$branch->code, $branch->name], $branch->aliases ?? []))
-                ->contains(fn ($alias) => mb_strtolower(trim((string) $alias)) === $project);
-        });
+        return Branch::resolveLabel($branches, $project);
     }
 
     private function isSageDeviceItem(?string $code, ?string $description): bool
@@ -493,11 +550,25 @@ class DsrV2Workbook
             $date = ExcelDate::excelToDateTimeObject((float) $value)->format('Y-m-d');
             if ($date < $monthStart->toDateString() || $date > $monthEnd->toDateString()) continue;
             foreach (self::GP_COLUMNS as $code => $column) {
-                $profit = $sheet->getCell($column.$row)->getValue();
+                $profit = $this->plainValue($sheet->getCell($column.$row)->getValue());
                 if ($profit !== null && $profit !== '') $baseline[$date.'|'.$code] = $profit;
             }
         }
         return $baseline;
+    }
+
+    /**
+     * Uploaded workbooks may hold formatted (rich) text such as a black, bold "SUNDAY". Copying
+     * that formatting would override the workbook's colours, so keep only the plain value, with
+     * the NIL / SUNDAY markers in their standard spelling.
+     */
+    private function plainValue($value)
+    {
+        if ($value instanceof RichText) $value = $value->getPlainText();
+        if (!is_string($value)) return $value;
+        $value = trim($value);
+        $marker = mb_strtoupper($value);
+        return in_array($marker, ['NIL', 'SUNDAY', 'ZERO'], true) ? $marker : $value;
     }
 
     private function analysisBaseline($sheet): array

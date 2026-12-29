@@ -81,7 +81,7 @@ class DashboardController extends Controller
                 ->orderBy('name')->get();
             $sageProjectCodes = SageSalesReport::query()->whereDate('date_from', $reportDate->toDateString())
                 ->whereDate('date_to', $reportDate->toDateString())->pluck('project_code')
-                ->map(fn ($code) => mb_strtolower(trim((string) $code)))->all();
+                ->map(fn ($code) => Branch::normalizeLabel($code))->all();
             $reportStatuses = $branches->map(function (Branch $branch) use ($reportDate, $sageProjectCodes): array {
                 $parsed = DailySalesReport::query()->where('branch_id', $branch->id)
                     ->whereDate('report_date', $reportDate->toDateString())->exists();
@@ -91,8 +91,7 @@ class DashboardController extends Controller
                     ->whereHas('staff', fn ($query) => $query->where('branch_id', $branch->id))
                     ->whereHas('attachments.reportType', fn ($query) => $query->where('key', 'daily_sales_return'))
                     ->exists();
-                $branchLabels = array_map(fn ($label) => mb_strtolower(trim((string) $label)), array_merge([$branch->code, $branch->name], $branch->aliases ?? []));
-                $sageReceived = count(array_intersect($branchLabels, $sageProjectCodes)) > 0;
+                $sageReceived = count(array_intersect($branch->normalizedLabels(), $sageProjectCodes)) > 0;
                 return ['branch' => $branch, 'received' => $parsed || $legacy || $emailed, 'sage_received' => $sageReceived];
             });
 

@@ -1,0 +1,37 @@
+﻿FULL LARAVEL APPLICATION UPDATE - cPanel
+
+This archive contains the Laravel application source, Composer dependencies (vendor), and built public assets. It excludes local environment secrets, the local SQLite database, storage contents/mail attachments, local logs, caches, and node_modules.
+
+Package layout:
+- `tricom-reports/` contains the private Laravel application (including `artisan` and `vendor/`). Preserve the live `.env`, database, and `storage/` separately; they are not packaged.
+- `public-html/reports/` contains only the web-accessible files. The entry point is configured to load Laravel from `../tricom-reports`.
+
+Before uploading:
+1. Back up the live application files and database using cPanel.
+2. Keep the existing live .env and database. Do not replace or delete them.
+3. Keep the existing storage directory and private uploads/attachments.
+
+Upload the archive to the cPanel account home directory (the directory that contains `public_html`) and extract it there. The archive installs the private app at `tricom-reports/` and the web files at `public_html/reports/`. If your existing Laravel app uses another folder name, back it up and rename it to `tricom-reports` before extracting, or adjust `public/index.php` and `bootstrap/app.php` to match your paths. Keep the existing live `.env`, database, and private storage contents when updating an existing installation.
+
+In cPanel Terminal, from the private app directory, run:
+  cd ~/tricom-reports
+  mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache
+  chmod -R 775 storage bootstrap/cache
+  php artisan migrate --force
+  php artisan optimize:clear
+  php artisan config:cache
+
+Run the `mkdir`/`chmod` lines before `config:cache`: if `storage/framework/views` is missing when the config is cached, every page fails with "500 / Please provide a valid cache path". The archive also carries empty `storage/` folders (placeholder files only) so they exist after extraction.
+
+No new migration is included in this update. The migrate command is safe for already-applied migrations and applies any pending migrations present in the full application source. Keep the existing APP_KEY, database credentials, SMTP/IMAP credentials, and APP_URL in .env. `config:cache` is required: `config/dsr.php` changed.
+
+What this update changes:
+- Branch names: reports are matched whether they use the code or the full name (BOU/Boundless, KWA/Kwamaiko, VIL/Vill/Village Market, MOM/Mombasa, NAK/Nakuru, JEE/Jeevan). Case, spaces and a trailing "Branch"/"Shop" are ignored. A Sage PDF already received under a full name is picked up at the next workbook rebuild; a Daily Sales Return that failed as "Unknown business unit" must be retried from /admin/reporting.
+- Excel workbook: SUNDAY blue, NIL red, all entries centred and not bold, GP profit green at/above target and red below, one separator line under each day's devices, full device names visible. Formatting left over in an uploaded starting workbook no longer overrides these.
+- Encoded attachment names: some mail programs send file names in encoded form (for example `=?UTF-8?B?...?=`). These were rejected as "Unsupported or unrecognized report attachment type". The names are now decoded, and a PDF or Excel file is also recognised from its contents. Earlier rejected attachments can be reprocessed in one go with `php artisan reports:retry-attachments` (options: `--sender=address`, `--since=YYYY-MM-DD`), or one at a time with Retry on /admin/reporting.
+
+After updating, upload the starting workbook again (or open the director dashboard) so the Excel is rebuilt.
+
+Set the domain or subdomain document root to `public_html/reports` (or use the `/reports` path under the main domain). The application bootstrap points Laravel's public path to this directory. Set `APP_URL` to the public URL, such as `https://example.com/reports` or the reports subdomain URL.
+
+Then visit the app and verify login and a Mombasa report import. The importer reads the branch from the report contents; Joy's sender address is not used for branch selection. If PHP CLI is unavailable in cPanel, use the hosting provider's selected PHP binary (for example, ea-php83) to run Artisan.

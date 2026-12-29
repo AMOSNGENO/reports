@@ -10,6 +10,7 @@ use App\Models\ProcessingError;
 use App\Models\ReportType;
 use App\Models\SageSalesReport;
 use App\Support\Audit;
+use App\Support\MimeHeader;
 use App\Services\Reports\Parsing\DailySalesReturnParser;
 use App\Services\Reports\Parsing\InventoryValuationPdfParser;
 use App\Services\Reports\Parsing\SageSalesAnalysisPdfParser;
@@ -23,9 +24,22 @@ class AttachmentIngestionService
     public function process(EmailAttachment $attachment, ?array $parsedOverride = null): void
     {
         if (in_array($attachment->status, ['processed', 'review', 'duplicate'], true)) return;
+        // Names saved before encoded-name decoding was added are repaired here, so a retry works.
+        $filename = MimeHeader::decode($attachment->original_filename);
+        if ($filename !== $attachment->original_filename) {
+            $attachment->original_filename = mb_substr($filename, 0, 255);
+            $attachment->save();
+        }
         $absolutePath = Storage::disk('local')->path($attachment->storage_path);
+        if (!is_file($absolutePath)) {
+            // Older installs kept the private disk at storage/app instead of storage/app/private.
+            $legacyPath = storage_path('app/'.ltrim($attachment->storage_path, '/'));
+            if (is_file($legacyPath)) {
+                Storage::disk('local')->put($attachment->storage_path, file_get_contents($legacyPath));
+            }
+        }
         if (!is_file($absolutePath)) throw new ReportParseException('The saved attachment file is missing from private storage.');
-        $extension = strtolower(pathinfo($attachment->original_filename, PATHINFO_EXTENSION));
+        $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
         $type = $this->classify($absolutePath, $extension);
         $parser = match ($type) {
             'daily_sales_return' => new DailySalesReturnParser(),
@@ -45,22 +59,14 @@ class AttachmentIngestionService
         if ($parsedOverride !== null) {
             $parsed = $parsedOverride;
         } elseif ($type === 'sage_sales_analysis') {
-            $parsed = $parser->parse($absolutePath, $this->inferredReportDateFromFilename($attachment->original_filename));
+            $parsed = $parser->parse($absolutePath, $this->inferredReportDateFromFilename($filename));
         } elseif ($type === 'inventory_valuation') {
-            $parsed = $parser->parse($absolutePath, $attachment->original_filename);
+            $parsed = $parser->parse($absolutePath, $filename);
         } else {
             $parsed = $parser->parse($absolutePath);
         }
         if ($type === 'sage_sales_analysis' && !empty($parsed['project_code'])) {
-            $projectLabel = mb_strtolower(trim((string) $parsed['project_code']));
-            $projectBranch = Branch::where('active', true)->get()->first(function (Branch $candidate) use ($projectLabel) {
-                $aliases = array_merge(
-                    [$candidate->code, $candidate->name],
-                    $candidate->aliases ?? [],
-                    config('dsr.branch_aliases.'.$candidate->code, []),
-                );
-                return collect($aliases)->contains(fn ($label) => mb_strtolower(trim((string) $label)) === $projectLabel);
-            });
+            $projectBranch = Branch::resolveLabel(Branch::where('active', true)->get(), (string) $parsed['project_code']);
             if ($projectBranch) $parsed['project_code'] = $projectBranch->code;
         }
         if ($type === 'sage_sales_analysis' && empty($parsed['project_code'])) {
@@ -70,11 +76,7 @@ class AttachmentIngestionService
         if ($type === 'sage_sales_analysis' && empty($parsed['project_code'])) {
             $subject = (string) ($attachment->submission?->subject ?? '');
             if (preg_match('/Daily Sales Report\s+For\s+(.+)$/i', trim($subject), $match)) {
-                $branchLabel = mb_strtolower(trim($match[1]));
-                $branch = Branch::where('active', true)->get()->first(function (Branch $candidate) use ($branchLabel) {
-                    $labels = array_merge([$candidate->code, $candidate->name], $candidate->aliases ?? [], config('dsr.branch_aliases.'.$candidate->code, []));
-                    return collect($labels)->contains(fn ($label) => mb_strtolower(trim((string) $label)) === $branchLabel);
-                });
+                $branch = Branch::resolveLabel(Branch::where('active', true)->get(), $match[1]);
                 if ($branch) $parsed['project_code'] = $branch->code;
             }
         }
@@ -153,12 +155,23 @@ class AttachmentIngestionService
 
     private function classify(string $path, string $extension): string
     {
+        // When the name gives no usable extension, recognise the file from its first bytes.
+        if (!in_array($extension, ['xlsx', 'xls', 'pdf'], true)) $extension = $this->sniffExtension($path) ?? $extension;
         if (in_array($extension, ['xlsx', 'xls'], true)) return 'daily_sales_return';
         if ($extension !== 'pdf') return 'unsupported';
         $text = (new Parser())->parseFile($path)->getText();
         if (preg_match('/Sales Analysis/i', $text) && preg_match('/Profit\s*%/i', $text)) return 'sage_sales_analysis';
         if (preg_match('/Inventory\s+Valuation/i', $text)) return 'inventory_valuation';
         return 'unsupported';
+    }
+
+    private function sniffExtension(string $path): ?string
+    {
+        $head = (string) @file_get_contents($path, false, null, 0, 8);
+        if (str_starts_with($head, '%PDF')) return 'pdf';
+        if (str_starts_with($head, "PK\x03\x04")) return 'xlsx';
+        if (str_starts_with($head, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1")) return 'xls';
+        return null;
     }
 
     private function inferredReportDateFromFilename(string $filename): ?string

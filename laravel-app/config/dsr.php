@@ -15,9 +15,14 @@ return [
         'NAK' => 30000,
         'eCOM' => 30000,
     ],
+    // Full names a report may use instead of the branch code. Matching ignores case,
+    // spaces and punctuation, so "Kwa Maiko" and "KWAMAIKO" both match "Kwamaiko".
     'branch_aliases' => [
-        'VIL' => ['Village Market'],
+        'BOU' => ['Boundless'],
+        'VIL' => ['Village Market', 'Village', 'Vill'],
         'JEE' => ['Jeevan'],
+        'KWA' => ['Kwamaiko'],
         'MOM' => ['Mombasa'],
+        'NAK' => ['Nakuru'],
     ],
 ];

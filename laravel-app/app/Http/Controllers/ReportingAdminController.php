@@ -47,7 +47,7 @@ class ReportingAdminController extends Controller
             'status'=>'processing','attempt_count'=>1,
         ]);
         $attachment=EmailAttachment::create([
-            'email_submission_id'=>$submission->id,'original_filename'=>mb_substr($file->getClientOriginalName(),0,255),
+            'email_submission_id'=>$submission->id,'original_filename'=>mb_substr(\App\Support\MimeHeader::decode($file->getClientOriginalName()),0,255),
             'mime_type'=>$file->getMimeType(),'size_bytes'=>strlen($content),'sha256'=>hash('sha256',$content),
             'storage_path'=>$path,'status'=>'queued',
         ]);
@@ -201,7 +201,7 @@ class ReportingAdminController extends Controller
             'body_excerpt'=>'Manually uploaded by director '.$request->user()->name,'status'=>'processing','attempt_count'=>1,
         ]);
         $attachment=EmailAttachment::create([
-            'email_submission_id'=>$submission->id,'original_filename'=>mb_substr($file->getClientOriginalName(),0,255),
+            'email_submission_id'=>$submission->id,'original_filename'=>mb_substr(\App\Support\MimeHeader::decode($file->getClientOriginalName()),0,255),
             'mime_type'=>$file->getMimeType(),'size_bytes'=>strlen($content),'sha256'=>hash('sha256',$content),
             'storage_path'=>$path,'status'=>'queued',
         ]);

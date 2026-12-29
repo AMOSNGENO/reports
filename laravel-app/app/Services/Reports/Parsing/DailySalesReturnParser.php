@@ -24,10 +24,7 @@ class DailySalesReturnParser
             $hasEnteredData = $this->hasEnteredData($sheet);
             if ($branchName === '' && !$hasEnteredData) continue; // Blank date tabs are unused template worksheets.
 
-            $branch = $branches->first(function (Branch $item) use ($branchName) {
-                $names = array_merge([$item->code, $item->name], $item->aliases ?? [], config('dsr.branch_aliases.'.$item->code, []));
-                return collect($names)->contains(fn ($name) => mb_strtolower(trim((string) $name)) === mb_strtolower(trim($branchName)));
-            });
+            $branch = Branch::resolveLabel($branches, $branchName);
             if (!$branch) throw new ReportParseException("Unknown business unit '{$branchName}' on worksheet '{$sheet->getTitle()}'.");
 
             $date = $this->reportDate($sheet);

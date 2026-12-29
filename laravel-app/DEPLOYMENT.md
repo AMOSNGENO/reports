@@ -12,13 +12,11 @@ Use `.env.production.example` as a key list, not as a populated file. Put real s
 
 ## Hosting in a `reports` folder or subdomain
 
-For shared hosting where the document root cannot be changed, keep the Laravel application outside the web root and expose only its `public/` files in the host's configured document root (often `public_html/reports`). If the URL is the subdomain `https://reports.tricom.co.ke`, set that folder as the subdomain's document root and use `APP_URL=https://reports.tricom.co.ke` with no extra `/reports` suffix. If the URL is instead `https://tricom.co.ke/reports`, use `APP_URL=https://tricom.co.ke/reports`.
+The deployment ZIP places the private Laravel application in `~/tricom-reports` and the web root in `~/public_html/reports`. The bootstrap sets Laravel's public path to that web root. If the URL is the subdomain `https://reports.tricom.co.ke`, set that folder as the subdomain's document root and use `APP_URL=https://reports.tricom.co.ke` with no extra `/reports` suffix. If the URL is instead `https://tricom.co.ke/reports`, use `APP_URL=https://tricom.co.ke/reports`.
 
-1. Upload the application to a private directory such as `/home/CPANEL_USER/tricom-reports`. Do not put `.env`, `vendor/`, `storage/`, or the Laravel source tree under `public_html`.
-2. Copy the contents of the application's `public/` directory into the subdomain's configured document root, for example `/home/CPANEL_USER/public_html/reports/`.
-3. In `public_html/reports/index.php`, point Composer and Laravel bootstrap paths to the private app directory. For example, replace the default relative includes with `require '/home/CPANEL_USER/tricom-reports/vendor/autoload.php';` and `$app = require_once '/home/CPANEL_USER/tricom-reports/bootstrap/app.php';`. Use the actual absolute home path shown by the hosting account.
-4. Keep `.htaccess` from Laravel's `public/` directory in the configured document root and enable HTTPS before running Artisan optimization commands.
-5. Configure the host's PHP version to 8.3 or newer for both web requests and command-line PHP. Install dependencies and run migrations from the private app directory. Add the scheduler cron there, not from `public_html`.
+1. Extract the ZIP into the cPanel account home directory so it creates `tricom-reports/` and `public_html/reports/` as siblings. Do not put `.env`, `vendor/`, `storage/`, or the Laravel source tree under `public_html`.
+2. The included `public_html/reports/index.php` points to the private app directory by relative path. Keep `.htaccess` from the package and set the site document root to `public_html/reports` for a subdomain.
+3. Configure the host's PHP version to 8.3 or newer for both web requests and command-line PHP. Run migrations and optimization commands from `~/tricom-reports`, and add the scheduler cron there.
 
 If the hosting panel lets you set a document root specifically for this path, point it to the application's `public/` directory instead; that avoids copying public files and editing `index.php`.
 

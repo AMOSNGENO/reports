@@ -8,6 +8,7 @@ use App\Models\ProcessingError;
 use App\Models\Staff;
 use App\Services\Reports\AttachmentIngestionService;
 use App\Services\Reports\UnsupportedReportAttachment;
+use App\Support\MimeHeader;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Storage;
@@ -123,7 +124,7 @@ class ReportingInboxProcessor
             'message_id_hash' => $messageId ? hash('sha256', mb_strtolower($messageId)) : null,
             'staff_id' => $staff?->id, 'sender_email' => $sender ?: 'unknown',
             'recipients' => array_values(array_unique($recipients)),
-            'subject' => mb_substr((string) $message->getSubject(), 0, 998),
+            'subject' => mb_substr(MimeHeader::decode((string) $message->getSubject()), 0, 998),
             'message_date' => $date, 'body_excerpt' => mb_substr(strip_tags((string) $message->getTextBody()), 0, 5000),
             'status' => 'processing', 'attempt_count' => ($submission->attempt_count ?? 0) + 1,
             'last_error' => null,
@@ -141,7 +142,7 @@ class ReportingInboxProcessor
 
         $count = 0; $failed = false; $reportDataChanged = false;
         foreach ($attachments as $part) {
-            $filename = trim((string) ($part->name ?: $part->filename ?: 'unnamed-attachment'));
+            $filename = MimeHeader::decode((string) ($part->name ?: $part->filename ?: 'unnamed-attachment'));
             $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
             $content = (string) $part->getContent();
             $limit = max(1, (int) config('imap.max_attachment_mb', 25)) * 1024 * 1024;
