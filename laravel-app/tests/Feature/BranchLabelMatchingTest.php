@@ -20,6 +20,8 @@ class BranchLabelMatchingTest extends TestCase
             ['MOM', 'MOM'], ['Mombasa', 'MOM'], ['MOMBASA', 'MOM'],
             ['NAK', 'NAK'], ['Nakuru', 'NAK'],
             ['JEE', 'JEE'], ['Jeevan', 'JEE'], [' jeevan ', 'JEE'],
+            ['CHE', 'CHE'], ['Chester', 'CHE'], ['CHESTER', 'CHE'], ['Chester Branch', 'CHE'],
+            ['IKI', 'IKI'], ['Ikinu', 'IKI'], ['IKINU', 'IKI'], ['Ikinu Shop', 'IKI'],
         ];
     }
 

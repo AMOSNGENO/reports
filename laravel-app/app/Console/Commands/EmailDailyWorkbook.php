@@ -19,6 +19,7 @@ class EmailDailyWorkbook extends Command
     public function handle(): int
     {
         $recipients = config('reporting.daily_workbook_recipients', []);
+        $cc = array_values(array_diff(config('reporting.daily_workbook_cc', []), $recipients));
         if (!$recipients) {
             $this->warn('Workbook email skipped: DSR_REPORT_EMAILS is not configured.');
             return self::SUCCESS;
@@ -30,12 +31,15 @@ class EmailDailyWorkbook extends Command
             return self::FAILURE;
         }
 
-        $reportDate = now(config('dsr.timezone'))->subDay();
-        $filename = $reportDate->format('dmy').' DSR.xlsx';
+        // Sent at 10:30 p.m. for the same day's reports, so it carries today's date.
+        $reportDate = now(config('dsr.timezone'));
+        $filename = $reportDate->format('ymd').' DSR.xlsx';
 
         try {
-            Mail::raw('Attached is the daily sales report for '.$reportDate->format('d F Y').'.', function (Message $message) use ($recipients, $path, $filename, $reportDate): void {
-                $message->to($recipients)
+            Mail::raw('Attached is the daily sales report for '.$reportDate->format('d F Y').'.', function (Message $message) use ($recipients, $cc, $path, $filename, $reportDate): void {
+                $message->to($recipients);
+                if ($cc) $message->cc($cc);
+                $message
                     ->subject('Daily Sales Report - '.$reportDate->format('d F Y'))
                     ->attach(Storage::disk('local')->path($path), [
                         'as' => $filename,
@@ -48,7 +52,7 @@ class EmailDailyWorkbook extends Command
             return self::FAILURE;
         }
 
-        $this->info('Daily workbook emailed to '.implode(', ', $recipients).'.');
+        $this->info('Daily workbook emailed to '.implode(', ', $recipients).($cc ? ' (cc '.implode(', ', $cc).')' : '').'.');
         return self::SUCCESS;
     }
 }

@@ -20,7 +20,9 @@ return [
     'branch_aliases' => [
         'BOU' => ['Boundless'],
         'VIL' => ['Village Market', 'Village', 'Vill'],
+        'CHE' => ['Chester'],
         'JEE' => ['Jeevan'],
+        'IKI' => ['Ikinu'],
         'KWA' => ['Kwamaiko'],
         'MOM' => ['Mombasa'],
         'NAK' => ['Nakuru'],

@@ -15,24 +15,44 @@ use Throwable;
 
 class RemindMissingBranchReports extends Command
 {
-    protected $signature = 'reports:remind-missing {--date= : Report date to check (YYYY-MM-DD); defaults to yesterday in the reporting timezone}';
-    protected $description = 'Email reminders for expected branches that missed the daily sales report deadline';
+    protected $signature = 'reports:remind-missing
+        {--date= : Report date to check (YYYY-MM-DD); defaults to today in the reporting timezone}
+        {--branch= : Only this branch code, e.g. eCOM}
+        {--test-to= : Send a test copy of the reminder to this address only; nothing is logged and branch staff are not emailed}';
+    protected $description = 'At 10 p.m., remind expected branches that have not yet sent today\'s daily sales report';
 
     public function handle(): int
     {
         $timezone = config('dsr.timezone');
         $reportDate = $this->option('date')
             ? Carbon::parse($this->option('date'), $timezone)->startOfDay()
-            : now($timezone)->subDay()->startOfDay();
+            : now($timezone)->startOfDay();
         $dueDate = $reportDate->copy();
         $date = $reportDate->toDateString();
 
         $branches = Branch::query()->where('active', true)->where('expected_daily_submission', true)
-            ->when($reportDate->isSunday(), fn ($query) => $query->where('code', 'VIL'))
+            ->when($this->option('branch'), fn ($query, $code) => $query->whereRaw('lower(code) = ?', [mb_strtolower(trim($code))]))
+            ->when($reportDate->isSunday() && !$this->option('test-to'), fn ($query) => $query->where('code', 'VIL'))
             ->orderBy('code')->get();
         $sent = 0;
+        $testTo = $this->option('test-to') ? mb_strtolower(trim($this->option('test-to'))) : null;
+        if ($testTo !== null && $branches->isEmpty()) {
+            $this->error('No active branch matches --branch='.$this->option('branch').'.');
+            return self::FAILURE;
+        }
 
         foreach ($branches as $branch) {
+            if ($testTo !== null) {
+                try {
+                    $this->sendReminder($branch, collect([$testTo]), $reportDate, $dueDate, true);
+                    $this->info("{$branch->code}: test reminder sent to {$testTo}.");
+                    $sent++;
+                } catch (Throwable $exception) {
+                    report($exception);
+                    $this->error("{$branch->code}: test reminder failed: {$exception->getMessage()}");
+                }
+                continue;
+            }
             $parsed = DailySalesReport::query()->where('branch_id', $branch->id)->whereDate('report_date', $date)->exists();
             $legacy = Report::query()->where('branch', $branch->code)->whereDate('date', $date)->exists();
             $emailed = EmailSubmission::query()->whereDate('message_date', $reportDate->toDateString())
@@ -62,13 +82,7 @@ class RemindMissingBranchReports extends Command
             }
 
             try {
-                Mail::raw(
-                    "This is a reminder that the {$branch->code} branch daily sales report for {$reportDate->format('d M Y')} was not received by the 11:59 PM EAT deadline on {$dueDate->format('d M Y')}. Please send the report as soon as possible.\n\nThis reminder is sent automatically by ".config('dsr.company').'.',
-                    function ($message) use ($recipients, $branch, $reportDate): void {
-                        $message->to($recipients->all())
-                            ->subject("Missing daily sales report: {$branch->code} · {$reportDate->format('d M Y')}");
-                    },
-                );
+                $this->sendReminder($branch, $recipients, $reportDate, $dueDate);
                 DB::table('report_reminder_logs')->insert([
                     'branch_id' => $branch->id,
                     'report_date' => $date,
@@ -87,5 +101,16 @@ class RemindMissingBranchReports extends Command
 
         $this->info("Completed: {$sent} reminder(s) sent for report date {$date} (due {$dueDate->toDateString()}).");
         return self::SUCCESS;
+    }
+
+    private function sendReminder(Branch $branch, $recipients, \DateTimeInterface $reportDate, \DateTimeInterface $dueDate, bool $test = false): void
+    {
+        Mail::raw(
+            "This is a reminder that the {$branch->code} branch daily sales report for {$reportDate->format('d M Y')} has not been received yet. Please send it now: it is due by 11:59 PM EAT on {$dueDate->format('d M Y')}, and reports received before 10:30 PM are included in tonight's management report.\n\nThis reminder is sent automatically by ".config('dsr.company').'.',
+            function ($message) use ($recipients, $branch, $reportDate, $test): void {
+                $message->to($recipients->all())
+                    ->subject(($test ? '[TEST] ' : '')."Reminder: send today's daily sales report: {$branch->code} · {$reportDate->format('d M Y')}");
+            },
+        );
     }
 }

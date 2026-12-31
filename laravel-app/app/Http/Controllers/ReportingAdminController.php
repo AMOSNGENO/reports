@@ -261,7 +261,7 @@ class ReportingAdminController extends Controller
             }, $downloadName, ['Content-Type'=>'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
         }
         $cachedPath='reports/consolidated.xlsx';
-        $downloadName=now(config('dsr.timezone'))->subDay()->format('dmy').' DSR.xlsx';
+        $downloadName=now(config('dsr.timezone'))->format('ymd').' DSR.xlsx';
         Artisan::call('reports:build-workbook');
         Audit::record($user->id,'workbook.downloaded','report_export',null,null,['template'=>'dsr_v2','cached'=>false]);
         return Storage::disk('local')->download($cachedPath,$downloadName,['Content-Type'=>'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
